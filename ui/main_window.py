@@ -157,6 +157,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("NetGuard Full - Giám sát mạng LAN" if network_mode.PACKET_CAPTURE else
                             "NetGuard - Giám sát mạng LAN")
         self.setWindowIcon(QIcon(str(Path(__file__).resolve().parent.parent / "assets" / "netguard.svg")))
+        self.setMinimumSize(1000, 640)
         self.resize(1280, 840)
 
         self.toolbar = self.addToolBar("NetGuard")
@@ -192,7 +193,7 @@ class MainWindow(QMainWindow):
 
         central = QWidget()
         main_layout = QVBoxLayout(central)
-        main_layout.setContentsMargins(24, 20, 24, 20)
+        main_layout.setContentsMargins(16, 0, 16, 10)
         main_layout.setSpacing(12)
         self.network_overview = QWidget()
         self.network_overview.setObjectName("networkOverview")
@@ -292,6 +293,12 @@ class MainWindow(QMainWindow):
         self.on_network_refresh_changed(backend.get_refresh_status())
         self.on_scan_progress_changed(backend.get_scan_progress())
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "overview_scroll"):
+            # Cuộn riêng Tổng quan; luôn chừa chỗ cho bảng và phân trang.
+            self.overview_scroll.setFixedHeight(min(240, 112 + max(0, self.height() - 640)))
+
     def _connect_backend_signals(self) -> None:
         self.backend.device_updated.connect(self.on_device_updated)
         self.backend.alert_raised.connect(self.on_alert_raised)
@@ -349,7 +356,15 @@ class MainWindow(QMainWindow):
     def _init_devices_tab(self) -> None:
         layout = QVBoxLayout(self.devices_tab)
         layout.setContentsMargins(0, 12, 0, 0)
-        layout.addWidget(self.network_overview)
+        layout.setSpacing(6)
+        self.overview_scroll = QScrollArea()
+        self.overview_scroll.setObjectName("overviewScroll")
+        self.overview_scroll.setFrameShape(QFrame.NoFrame)
+        self.overview_scroll.setWidgetResizable(True)
+        self.overview_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.overview_scroll.setWidget(self.network_overview)
+        self.overview_scroll.setFixedHeight(120)
+        layout.addWidget(self.overview_scroll)
         options = QHBoxLayout()
         hint = QLabel("Loại có chữ “gợi ý” chưa được xác nhận. Chọn thiết bị để xem Chi tiết / Sửa tên.")
         hint.setObjectName("subtitle")
@@ -387,7 +402,10 @@ class MainWindow(QMainWindow):
         self.device_table.cellChanged.connect(self._handle_device_cell_edit)
         self.device_table.itemChanged.connect(self._handle_device_item_changed)
         self._toggle_network_columns(False)
-        layout.addWidget(self.device_table)
+        self.device_table.verticalHeader().setDefaultSectionSize(32)
+        self.device_table.horizontalHeader().setMinimumHeight(32)
+        self.device_table.setMinimumHeight(194)
+        layout.addWidget(self.device_table, 1)
         pages = QHBoxLayout()
         self.device_page_label = QLabel()
         pages.addWidget(self.device_page_label, 1)
@@ -397,7 +415,11 @@ class MainWindow(QMainWindow):
         self.device_next.clicked.connect(lambda: self.change_device_page(1))
         pages.addWidget(self.device_previous)
         pages.addWidget(self.device_next)
-        layout.addLayout(pages)
+        self.device_footer = QWidget()
+        self.device_footer.setObjectName("deviceFooter")
+        self.device_footer.setLayout(pages)
+        pages.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.device_footer)
 
     def change_device_page(self, direction):
         if self.device_table.state() == QAbstractItemView.EditingState:

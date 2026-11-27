@@ -1,8 +1,8 @@
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from pathlib import Path
-from dataclasses import replace
 import pytest
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication
 from backend import Backend
 from core.interfaces import NetInterface
@@ -62,3 +62,16 @@ def test_capture_layout_when_requested(layout_ui):
             ui.tabs.setCurrentIndex(index)
             app.processEvents()
             assert ui.grab().save(str(output / f"step{step}_{name}_{width}x{height}.png"))
+
+
+def test_small_window_keeps_footer_and_five_rows(layout_ui):
+    app, _, ui = layout_ui
+    ui.resize(1000, 640)
+    ui.show()
+    app.processEvents()
+    assert (ui.width(), ui.height()) == (1000, 640)
+    table = ui.device_table
+    assert table.viewport().height() >= 5 * table.rowHeight(0)
+    assert ui.device_footer.geometry().bottom() <= ui.devices_tab.height()
+    assert ui.device_next.isVisible()
+    assert ui.tabs.mapTo(ui, QPoint(0, 0)).y() == ui.toolbar.geometry().bottom() + 1

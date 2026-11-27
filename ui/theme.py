@@ -42,7 +42,7 @@ QFrame#statCard { background: #FFFFFF; border: 1px solid #E3E8F0; border-radius:
 QLabel#statValue { font-size: 24px; font-weight: 700; color: #1E293B; }
 QLabel#statCaption { color: #64748B; font-size: 12px; }
 QToolBar { background: #FFFFFF; border: none; border-bottom: 1px solid #E3E8F0;
-    padding: 10px 16px; spacing: 8px; }
+    padding: 6px 12px; spacing: 6px; }
 QPushButton { background: #FFFFFF; color: #1E293B; border: 1px solid #D5DCE6;
     border-radius: 7px; padding: 8px 13px; font-weight: 600; min-height: 18px; }
 QPushButton:hover { background: #F0F5FF; border-color: #B8CCF4; }
@@ -55,7 +55,7 @@ QPushButton[primary="true"]:pressed { background: #1E40AF; }
 QTabWidget::pane { border: none; background: transparent; }
 QTabBar { background: transparent; }
 QTabBar::tab { background: transparent; color: #64748B; border: none;
-    border-bottom: 2px solid transparent; padding: 12px 20px; margin-right: 8px; font-weight: 600; }
+    border-bottom: 2px solid transparent; padding: 10px 20px; margin-right: 8px; font-weight: 600; }
 QTabBar::tab:selected { color: #2563EB; border-bottom: 2px solid #2563EB; }
 QTabBar::tab:hover:!selected { color: #1E293B; background: #F0F5FF; }
 QTableWidget, QListWidget, QTextEdit { background: #FFFFFF; alternate-background-color: #FAFBFD;
@@ -64,7 +64,7 @@ QTableWidget, QListWidget, QTextEdit { background: #FFFFFF; alternate-background
 QTableWidget { gridline-color: #EDF0F5; }
 QHeaderView { background: #F1F4F9; }
 QHeaderView::section { background: #F1F4F9; color: #64748B; font-size: 11px;
-    font-weight: 600; padding: 12px 10px; border: none; border-bottom: 1px solid #E3E8F0; }
+    font-weight: 600; padding: 7px 10px; border: none; border-bottom: 1px solid #E3E8F0; }
 QTableCornerButton::section { background: #F1F4F9; border: none; }
 QListWidget { padding: 8px; }
 QListWidget::item { padding: 12px; margin: 3px; border: 1px solid #E3E8F0; border-radius: 8px; }
@@ -88,6 +88,7 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 """
 
 STYLESHEET += f"""
+QScrollArea#overviewScroll {{ background: transparent; border: none; }}
 QLabel#vpnStrip {{ background: {VPN_STRIP_BACKGROUND}; color: {VPN_STRIP_TEXT};
     border: 1px solid {VPN_STRIP_BORDER}; border-radius: {VPN_STRIP_RADIUS}px;
     font-size: {VPN_STRIP_FONT_SIZE}px; padding: 4px 12px; }}
