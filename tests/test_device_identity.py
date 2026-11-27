@@ -304,7 +304,7 @@ def test_backend_enriches_devices_through_its_real_scan_pipeline(monkeypatch, is
             raise AssertionError("Chưa nhận được tên/loại từ worker nhận diện")
         assert backend.get_device_status(saved) == "Online"
         assert "gợi ý" in window.device_table.item(0, Col.TYPE).text()
-        assert window.device_table.isColumnHidden(Col.IP)
+        assert window.device_table.columnCount() == len(Col)
     finally:
         backend.stop()
         window.deleteLater()
@@ -321,10 +321,9 @@ def test_device_table_uses_names_and_manual_confirmation_survives_refresh(monkey
     try:
         assert window.device_table.item(0, Col.NAME).text() == "iPhone của Mẹ"
         assert "gợi ý" in window.device_table.item(0, Col.TYPE).text()
-        assert window.device_table.isColumnHidden(Col.IP)
-        window.show_network_details.setChecked(True)
-        assert not window.device_table.isColumnHidden(Col.IP)
-        assert window.device_table.item(0, Col.IP).text() == device.ip
+        assert window.device_table.columnCount() == len(Col)
+        window._toggle_device_details(device.mac)
+        assert dict(window._device_detail_widget._fields)["Địa chỉ IP"] == device.ip
 
         # Sửa ghi chú không được biến tên tự phát hiện thành tên thủ công.
         window.device_table.item(0, Col.NOTE).setText("Của gia đình")

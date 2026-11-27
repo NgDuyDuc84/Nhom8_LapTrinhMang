@@ -1,5 +1,7 @@
 """Bảng màu sáng và thành phần vẽ dùng chung cho NetGuard."""
 
+from string import Template
+
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QTableWidget
@@ -18,81 +20,104 @@ BADGES = {
     "danger": ("#FEE2E2", "#B91C1C"),
     "offline": ("#F1F5F9", "#64748B"),
 }
-VPN_STRIP_BACKGROUND = BADGES["pending"][0]
-VPN_STRIP_TEXT = BADGES["pending"][1]
-VPN_STRIP_BORDER = "#FDE68A"
-VPN_STRIP_RADIUS = 8
-VPN_STRIP_FONT_SIZE = 12
+# Token dùng chung cho QSS, widget, delegate và biểu đồ.
+TOKENS = {
+    "background": BACKGROUND, "text": TEXT, "secondary": SECONDARY,
+    "muted": MUTED, "accent": ACCENT, "border": BORDER,
+    "surface": "#FFFFFF", "alternate": "#FAFBFD", "value": "#475569",
+    "control_border": "#D5DCE6", "hover": "#F0F5FF", "hover_border": "#B8CCF4",
+    "selection": "#E0ECFF", "disabled": "#F1F5F9", "accent_hover": "#1D4ED8",
+    "accent_pressed": "#1E40AF", "divider": "#EDF0F5", "header": "#F1F4F9",
+    "scrollbar": "#CBD5E1", "warning_border": "#FDE68A",
+    "warning_background": BADGES["pending"][0], "warning_text": BADGES["pending"][1],
+    "shadow": "#0F0F172A", "legend_surface": "#E6FFFFFF",
+    "font_family": "Segoe UI", "font_base": 13, "font_brand": 19,
+    "font_title": 22, "font_stat": 24, "font_caption": 12, "font_header": 11,
+    "font_diagnosis": 14, "font_badge_large": 16, "font_expander": 20,
+    "font_app_points": 10,
+    "radius_card": 10, "radius_banner": 8, "radius_control": 7, "radius_small": 4,
+}
+CHART_COLORS = {"router": ACCENT, "isp": BADGES["warning"][1], "external": BADGES["success"][1]}
 
 ATTENTION_ROLE = int(Qt.UserRole) + 10
 
-STYLESHEET = """
-QWidget { color: #1E293B; font-family: 'Segoe UI'; font-size: 13px; }
-QMainWindow, QDialog { background: #F4F6FA; }
-QToolTip { background: #FFFFFF; color: #1E293B; border: 1px solid #E3E8F0; padding: 6px; }
+STYLESHEET = Template("""
+QWidget { color: ${text}; font-family: '${font_family}'; font-size: ${font_base}px; }
+QMainWindow, QDialog { background: ${background}; }
+QToolTip { background: ${surface}; color: ${text}; border: 1px solid ${border}; padding: 6px; }
 QLabel { background: transparent; }
-QLabel#brand { font-size: 19px; font-weight: 700; padding: 4px 16px 4px 8px; }
-QLabel#pageTitle { font-size: 22px; font-weight: 700; }
-QLabel#subtitle { color: #64748B; }
-QLabel#connection { background: #FFFFFF; color: #475569; padding: 12px 16px;
-    border: 1px solid #E3E8F0; border-radius: 10px; }
-QLabel#environment { background: #FEF3C7; color: #B45309; padding: 10px 16px;
-    border: 1px solid #FDE68A; border-radius: 8px; }
-QFrame#statCard { background: #FFFFFF; border: 1px solid #E3E8F0; border-radius: 10px; }
-QLabel#statValue { font-size: 24px; font-weight: 700; color: #1E293B; }
-QLabel#statCaption { color: #64748B; font-size: 12px; }
-QToolBar { background: #FFFFFF; border: none; border-bottom: 1px solid #E3E8F0;
+QLabel#brand { font-size: ${font_brand}px; font-weight: 700; padding: 4px 16px 4px 8px; }
+QLabel#pageTitle { font-size: ${font_title}px; font-weight: 700; }
+QLabel#subtitle { color: ${secondary}; }
+QLabel#connection { background: ${surface}; color: ${value}; padding: 12px 16px;
+    border: 1px solid ${border}; border-radius: ${radius_card}px; }
+QLabel#environment { background: ${warning_background}; color: ${warning_text}; padding: 10px 16px;
+    border: 1px solid ${warning_border}; border-radius: ${radius_banner}px; }
+QFrame#statCard { background: ${surface}; border: 1px solid ${border}; border-radius: ${radius_card}px; }
+QLabel#statValue { font-size: ${font_stat}px; font-weight: 700; color: ${text}; }
+QLabel#statCaption { color: ${secondary}; font-size: ${font_caption}px; }
+QToolBar { background: ${surface}; border: none; border-bottom: 1px solid ${border};
     padding: 6px 12px; spacing: 6px; }
-QPushButton { background: #FFFFFF; color: #1E293B; border: 1px solid #D5DCE6;
-    border-radius: 7px; padding: 8px 13px; font-weight: 600; min-height: 18px; }
-QPushButton:hover { background: #F0F5FF; border-color: #B8CCF4; }
-QPushButton:pressed { background: #E0ECFF; }
-QPushButton:focus { border-color: #2563EB; }
-QPushButton:disabled { color: #94A3B8; background: #F1F5F9; border-color: #E3E8F0; }
-QPushButton[primary="true"] { background: #2563EB; color: #FFFFFF; border-color: #2563EB; }
-QPushButton[primary="true"]:hover { background: #1D4ED8; border-color: #1D4ED8; }
-QPushButton[primary="true"]:pressed { background: #1E40AF; }
+QPushButton { background: ${surface}; color: ${text}; border: 1px solid ${control_border};
+    border-radius: ${radius_control}px; padding: 8px 13px; font-weight: 600; min-height: 18px; }
+QPushButton:hover { background: ${hover}; border-color: ${hover_border}; }
+QPushButton:pressed { background: ${selection}; }
+QPushButton:focus { border-color: ${accent}; }
+QPushButton:disabled { color: ${muted}; background: ${disabled}; border-color: ${border}; }
+QPushButton[primary="true"] { background: ${accent}; color: ${surface}; border-color: ${accent}; }
+QPushButton[primary="true"]:hover { background: ${accent_hover}; border-color: ${accent_hover}; }
+QPushButton[primary="true"]:pressed { background: ${accent_pressed}; }
 QTabWidget::pane { border: none; background: transparent; }
 QTabBar { background: transparent; }
-QTabBar::tab { background: transparent; color: #64748B; border: none;
+QTabBar::tab { background: transparent; color: ${secondary}; border: none;
     border-bottom: 2px solid transparent; padding: 10px 20px; margin-right: 8px; font-weight: 600; }
-QTabBar::tab:selected { color: #2563EB; border-bottom: 2px solid #2563EB; }
-QTabBar::tab:hover:!selected { color: #1E293B; background: #F0F5FF; }
-QTableWidget, QListWidget, QTextEdit { background: #FFFFFF; alternate-background-color: #FAFBFD;
-    color: #1E293B; border: 1px solid #E3E8F0; border-radius: 10px;
-    selection-background-color: #E0ECFF; selection-color: #1E293B; outline: none; }
-QTableWidget { gridline-color: #EDF0F5; }
-QHeaderView { background: #F1F4F9; }
-QHeaderView::section { background: #F1F4F9; color: #64748B; font-size: 11px;
-    font-weight: 600; padding: 7px 10px; border: none; border-bottom: 1px solid #E3E8F0; }
-QTableCornerButton::section { background: #F1F4F9; border: none; }
+QTabBar::tab:selected { color: ${accent}; border-bottom: 2px solid ${accent}; }
+QTabBar::tab:hover:!selected { color: ${text}; background: ${hover}; }
+QTableWidget, QListWidget, QTextEdit { background: ${surface}; alternate-background-color: ${alternate};
+    color: ${text}; border: 1px solid ${border}; border-radius: ${radius_card}px;
+    selection-background-color: ${selection}; selection-color: ${text}; outline: none; }
+QTableWidget { gridline-color: ${divider}; }
+QHeaderView { background: ${header}; }
+QHeaderView::section { background: ${header}; color: ${secondary}; font-size: ${font_header}px;
+    font-weight: 600; padding: 7px 10px; border: none; border-bottom: 1px solid ${border}; }
+QTableCornerButton::section { background: ${header}; border: none; }
 QListWidget { padding: 8px; }
-QListWidget::item { padding: 12px; margin: 3px; border: 1px solid #E3E8F0; border-radius: 8px; }
-QListWidget::item:hover { background: #F0F5FF; }
-QListWidget::item:selected { background: #E0ECFF; color: #1E293B; }
-QLineEdit, QDateTimeEdit, QComboBox, QSpinBox { background: #FFFFFF; color: #1E293B;
-    border: 1px solid #D5DCE6; border-radius: 7px; padding: 8px 10px;
-    selection-background-color: #E0ECFF; selection-color: #1E293B; }
-QLineEdit:focus, QDateTimeEdit:focus, QComboBox:focus { border-color: #2563EB; }
+QListWidget::item { padding: 12px; margin: 3px; border: 1px solid ${border}; border-radius: ${radius_banner}px; }
+QListWidget::item:hover { background: ${hover}; }
+QListWidget::item:selected { background: ${selection}; color: ${text}; }
+QLineEdit, QDateTimeEdit, QComboBox, QSpinBox { background: ${surface}; color: ${text};
+    border: 1px solid ${control_border}; border-radius: ${radius_control}px; padding: 8px 10px;
+    selection-background-color: ${selection}; selection-color: ${text}; }
+QLineEdit:focus, QDateTimeEdit:focus, QComboBox:focus { border-color: ${accent}; }
 QTextEdit { padding: 12px; }
-QMenu { background: #FFFFFF; color: #1E293B; border: 1px solid #E3E8F0; padding: 5px; }
-QMenu::item { padding: 7px 18px; border-radius: 4px; }
-QMenu::item:selected { background: #F0F5FF; color: #2563EB; }
-QMenu::separator { height: 1px; background: #E3E8F0; margin: 5px; }
-QScrollBar:vertical { background: #F4F6FA; width: 10px; margin: 2px; }
-QScrollBar:horizontal { background: #F4F6FA; height: 10px; margin: 2px; }
-QScrollBar::handle { background: #CBD5E1; border-radius: 4px; min-height: 24px; min-width: 24px; }
-QScrollBar::handle:hover { background: #94A3B8; }
+QMenu { background: ${surface}; color: ${text}; border: 1px solid ${border}; padding: 5px; }
+QMenu::item { padding: 7px 18px; border-radius: ${radius_small}px; }
+QMenu::item:selected { background: ${hover}; color: ${accent}; }
+QMenu::separator { height: 1px; background: ${border}; margin: 5px; }
+QScrollBar:vertical { background: ${background}; width: 10px; margin: 2px; }
+QScrollBar:horizontal { background: ${background}; height: 10px; margin: 2px; }
+QScrollBar::handle { background: ${scrollbar}; border-radius: ${radius_small}px; min-height: 24px; min-width: 24px; }
+QScrollBar::handle:hover { background: ${muted}; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0px; height: 0px; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-"""
 
-STYLESHEET += f"""
-QScrollArea#overviewScroll {{ background: transparent; border: none; }}
-QLabel#vpnStrip {{ background: {VPN_STRIP_BACKGROUND}; color: {VPN_STRIP_TEXT};
-    border: 1px solid {VPN_STRIP_BORDER}; border-radius: {VPN_STRIP_RADIUS}px;
-    font-size: {VPN_STRIP_FONT_SIZE}px; padding: 4px 12px; }}
-"""
+QScrollArea#overviewScroll { background: transparent; border: none; }
+QLabel#vpnStrip { background: ${warning_background}; color: ${warning_text};
+    border: 1px solid ${warning_border}; border-radius: ${radius_banner}px;
+    font-size: ${font_caption}px; padding: 4px 12px; }
+QLabel#identityEvidence { color: ${secondary}; padding: 8px 0; }
+QLabel#diagnosisText { font-size: ${font_diagnosis}px; color: ${value}; padding: 2px; }
+QFrame#deviceDetails { background: ${surface}; border: 1px solid ${border}; border-radius: ${radius_card}px; }
+QFrame#detailRow { background: ${surface}; border: none; border-top: 1px solid ${border}; }
+QFrame#detailFirstRow { background: ${surface}; border: none; }
+QLabel#detailCaption { color: ${text}; }
+QLabel#detailValue { color: ${value}; }
+QPushButton#detailCopy { min-width: 66px; padding: 4px 10px; }
+QPushButton#deviceExpander { background: transparent; border: none; border-radius: ${radius_control}px;
+    color: ${secondary}; font-size: ${font_expander}px; padding: 0; min-height: 0; }
+QPushButton#deviceExpander:hover { background: ${hover}; color: ${accent}; }
+QPushButton#deviceExpander:focus { border: 1px solid ${accent}; }
+""").substitute(TOKENS)
 
 
 def apply_light_theme(app: QApplication) -> None:
@@ -103,26 +128,26 @@ def apply_light_theme(app: QApplication) -> None:
     palette = QPalette()
     for role, color in (
         (QPalette.Window, BACKGROUND), (QPalette.WindowText, TEXT),
-        (QPalette.Base, "#FFFFFF"), (QPalette.AlternateBase, "#FAFBFD"),
-        (QPalette.Text, TEXT), (QPalette.Button, "#FFFFFF"),
-        (QPalette.ButtonText, TEXT), (QPalette.Highlight, "#E0ECFF"),
+        (QPalette.Base, TOKENS["surface"]), (QPalette.AlternateBase, TOKENS["alternate"]),
+        (QPalette.Text, TEXT), (QPalette.Button, TOKENS["surface"]),
+        (QPalette.ButtonText, TEXT), (QPalette.Highlight, TOKENS["selection"]),
         (QPalette.HighlightedText, TEXT), (QPalette.PlaceholderText, MUTED),
-        (QPalette.ToolTipBase, "#FFFFFF"), (QPalette.ToolTipText, TEXT),
+        (QPalette.ToolTipBase, TOKENS["surface"]), (QPalette.ToolTipText, TEXT),
         (QPalette.Link, ACCENT), (QPalette.Accent, ACCENT),
     ):
         palette.setColor(role, QColor(color))
     palette.setColor(QPalette.Disabled, QPalette.Text, QColor(MUTED))
     palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(MUTED))
     app.setPalette(palette)
-    app.setFont(QFont("Segoe UI", 10))
+    app.setFont(QFont(TOKENS["font_family"], TOKENS["font_app_points"]))
     app.setStyleSheet(STYLESHEET)
     app.setProperty("netguardLightTheme", True)
 
 
 def badge_stylesheet(tone: str, *, large: bool = False) -> str:
     background, foreground = BADGES[tone]
-    return (f"background: {background}; color: {foreground}; border-radius: 8px; "
-            f"padding: 8px 12px; font-weight: 600; font-size: {16 if large else 13}px;")
+    return (f"background: {background}; color: {foreground}; border-radius: {TOKENS['radius_banner']}px; "
+            f"padding: 8px 12px; font-weight: 600; font-size: {TOKENS['font_badge_large'] if large else TOKENS['font_base']}px;")
 
 
 class LightTable(QTableWidget):
@@ -160,16 +185,19 @@ class LightTableDelegate(QStyledItemDelegate):
         painter.save()
         selected = bool(option.state & QStyle.State_Selected)
         hover = index.row() == table.hovered_row
-        background = "#E0ECFF" if selected else "#F0F5FF" if hover else (
-            "#FAFBFD" if index.row() % 2 else "#FFFFFF"
+        background = TOKENS["selection"] if selected else TOKENS["hover"] if hover else (
+            TOKENS["alternate"] if index.row() % 2 else TOKENS["surface"]
         )
         painter.fillRect(option.rect, QColor(background))
-        painter.setPen(QPen(QColor("#EDF0F5"), 1))
+        painter.setPen(QPen(QColor(TOKENS["divider"]), 1))
         painter.drawLine(option.rect.bottomLeft(), option.rect.bottomRight())
         rect = QRectF(option.rect).adjusted(12, 0, -10, -1)
         text = str(index.data(Qt.DisplayRole) or "")
         tone = None
         if table.objectName() == "deviceTable":
+            if index.column() == Col.EXPAND:
+                painter.restore()
+                return
             if index.column() == Col.STATUS:
                 tone = "success" if text == "Online" else "offline" if text == "Offline" else "pending"
             elif index.column() == Col.TYPE:
@@ -179,14 +207,14 @@ class LightTableDelegate(QStyledItemDelegate):
                 box.moveCenter(rect.center())
                 checked = index.data(Qt.CheckStateRole) == Qt.Checked.value
                 painter.setRenderHint(QPainter.Antialiasing)
-                painter.setPen(QPen(QColor(ACCENT if checked else "#CBD5E1"), 1.3))
-                painter.setBrush(QColor(ACCENT if checked else "#FFFFFF"))
-                painter.drawRoundedRect(box, 4, 4)
+                painter.setPen(QPen(QColor(ACCENT if checked else TOKENS["scrollbar"]), 1.3))
+                painter.setBrush(QColor(ACCENT if checked else TOKENS["surface"]))
+                painter.drawRoundedRect(box, TOKENS["radius_small"], TOKENS["radius_small"])
                 if checked:
                     path = QPainterPath(QPointF(box.left() + 4, box.top() + 8.5))
                     path.lineTo(box.left() + 7, box.top() + 11.5)
                     path.lineTo(box.left() + 13, box.top() + 5)
-                    painter.setPen(QPen(QColor("#FFFFFF"), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                    painter.setPen(QPen(QColor(TOKENS["surface"]), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
                     painter.drawPath(path)
                 painter.restore()
                 return
@@ -200,18 +228,15 @@ class LightTableDelegate(QStyledItemDelegate):
             badge = QRectF(rect.left(), rect.center().y() - 13, width, 26)
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(fill))
-            painter.drawRoundedRect(badge, 7, 7)
+            painter.drawRoundedRect(badge, TOKENS["radius_control"], TOKENS["radius_control"])
             painter.setPen(QColor(color))
             painter.drawText(badge.adjusted(9, 0, -9, 0), Qt.AlignVCenter | Qt.AlignLeft,
                              painter.fontMetrics().elidedText(text, Qt.ElideRight, max(0, int(width - 18))))
         else:
             color = MUTED if text in ("", "—", "Chưa xác định") else (
-                SECONDARY if (table.objectName() == "deviceTable" and index.column() in (Col.MAC, Col.IP, Col.LAST_SEEN)) else TEXT
+                SECONDARY if (table.objectName() == "deviceTable" and index.column() == Col.LAST_SEEN) else TEXT
             )
             font = QFont(option.font)
-            if table.objectName() == "deviceTable" and index.column() == Col.MAC:
-                font.setFamily("Consolas")
-                font.setPointSize(10)
             painter.setFont(font)
             painter.setPen(QColor(color))
             painter.drawText(rect, Qt.AlignVCenter | Qt.AlignLeft,

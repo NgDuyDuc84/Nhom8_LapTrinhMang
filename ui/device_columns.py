@@ -11,5 +11,4 @@ class DeviceColumn(IntEnum):
     TRUSTED = 4
     LAST_SEEN = 5
     NOTE = 6
-    MAC = 7
-    IP = 8
+    EXPAND = 7

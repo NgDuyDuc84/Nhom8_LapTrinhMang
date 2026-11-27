@@ -2,7 +2,14 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from pathlib import Path
 import pytest
-from PySide6.QtCore import QPoint
+from dataclasses import replace
+from unittest.mock import Mock
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QCheckBox
+from ui.device_columns import DeviceColumn as Col
+from ui.device_details import detail_fields
+from ui.theme import TOKENS
 from PySide6.QtWidgets import QApplication
 from backend import Backend
 from core.interfaces import NetInterface
@@ -21,6 +28,8 @@ def layout_ui():
         repository.upsert_device(Device(f"192.168.1.{20+i}", f"00:11:22:33:44:{i+96:02x}",
                                        name=f"Thiết bị {i+1}", vendor="Intel", online=True,
                                        hostname=f"desktop-{i+1}", device_type="computer"))
+        repository.save_identity(Device(f"192.168.1.{20+i}", f"00:11:22:33:44:{i+96:02x}",
+                                        hostname=f"desktop-{i+1}", device_type="computer"))
     ui = MainWindow(backend, warnings=["Đang bật VPN (WARP): kết quả ping/traceroute có thể sai. Hãy kiểm tra kết nối."])
     ui.on_network_refresh_changed({"running": False, "message": "Đã làm mới mạng: 8 thiết bị đã biết.", "errors": []})
     ui.scan_progress_label.setText("Dải 192.168.1.0/24: đã kiểm tra 254/254 địa chỉ trong vòng quét (100%).")
@@ -52,7 +61,7 @@ def test_capture_layout_when_requested(layout_ui):
     step = os.environ.get("NETGUARD_SCREENSHOT_STEP")
     if not step:
         pytest.skip("Set NETGUARD_SCREENSHOT_STEP to capture the running Qt window")
-    app, backend, ui = layout_ui
+    app, _, ui = layout_ui
     output = Path(__file__).resolve().parents[1] / "screenshots"
     output.mkdir(exist_ok=True)
     ui.show()
@@ -61,7 +70,14 @@ def test_capture_layout_when_requested(layout_ui):
         for index, name in enumerate(("thiet_bi", "canh_bao", "chan_doan", "bao_cao")):
             ui.tabs.setCurrentIndex(index)
             app.processEvents()
+            assert (ui.width(), ui.height()) == (width, height)
             assert ui.grab().save(str(output / f"step{step}_{name}_{width}x{height}.png"))
+            if step == "3" and index == 0:
+                mac = next(iter(ui._device_rows))
+                ui._toggle_device_details(mac)
+                app.processEvents()
+                assert ui.grab().save(str(output / f"step{step}_chi_tiet_{width}x{height}.png"))
+                ui._toggle_device_details(mac)
 
 
 def test_small_window_keeps_footer_and_five_rows(layout_ui):
@@ -75,3 +91,143 @@ def test_small_window_keeps_footer_and_five_rows(layout_ui):
     assert ui.device_footer.geometry().bottom() <= ui.devices_tab.height()
     assert ui.device_next.isVisible()
     assert ui.tabs.mapTo(ui, QPoint(0, 0)).y() == ui.toolbar.geometry().bottom() + 1
+
+
+def test_expander_mouse_keyboard_and_copy_feedback(layout_ui):
+    app, _, ui = layout_ui
+    ui.resize(1000, 640)
+    ui.show()
+    app.processEvents()
+    table = ui.device_table
+    macs = list(ui._device_rows)
+    button = table.cellWidget(ui._device_rows[macs[0]], Col.EXPAND)
+    QTest.mouseClick(button, Qt.LeftButton)
+    assert ui._expanded_device_mac == macs[0]
+    assert button.text() == "▾"
+    assert table.rowCount() == len(macs) + 1
+    assert table.columnSpan(ui._detail_row(), 0) == len(Col)
+    assert table.horizontalScrollBar().maximum() == 0
+    app.processEvents()
+    value, copy = ui._device_detail_widget._rows["Địa chỉ IP"]
+    QTest.mouseClick(copy, Qt.LeftButton)
+    assert QApplication.clipboard().text() == value.text()
+    assert copy.text() == "Đã chép"
+    ui.refresh_devices()
+    assert copy.text() == "Đã chép"
+    QTest.qWait(1600)
+    assert copy.text() == "Sao chép"
+    table.setCurrentCell(ui._device_rows[macs[1]], Col.NAME)
+    QTest.keyClick(table, Qt.Key_Return)
+    assert ui._expanded_device_mac == macs[1]
+    assert table.rowCount() == len(macs) + 1
+    QTest.keyClick(table, Qt.Key_Space)
+    assert ui._expanded_device_mac is None
+    assert table.rowCount() == len(macs)
+    assert all(b.text() != "Hiện MAC / IP" for b in ui.findChildren(QCheckBox))
+    assert not any("MAC" in table.horizontalHeaderItem(i).text() or "IP" in table.horizontalHeaderItem(i).text()
+                   for i in range(table.columnCount()))
+
+
+def test_details_refresh_preserves_identity_selection_scroll_and_updates_values(layout_ui):
+    app, backend, ui = layout_ui
+    ui.resize(1000, 640)
+    ui.show()
+    app.processEvents()
+    mac = list(ui._device_rows)[2]
+    ui._toggle_device_details(mac)
+    details = ui._device_detail_widget
+    item = ui.device_table.item(ui._device_rows[mac], Col.NAME)
+    ui.device_table.setCurrentItem(item)
+    ui.device_table.verticalScrollBar().setValue(40)
+    position = ui.device_table.verticalScrollBar().value()
+    device = ui._device_cache[mac]
+    repository.upsert_device(replace(device, ip="192.168.1.200"))
+    ui.refresh_devices()
+    app.processEvents()
+    assert ui._expanded_device_mac == mac
+    assert ui._device_detail_widget is details
+    assert ui.device_table.currentItem() is item
+    assert ui.device_table.verticalScrollBar().value() == position
+    assert dict(details._fields)["Địa chỉ IP"] == "192.168.1.200"
+    assert ui._row_to_device(ui._detail_row()) is None
+    assert len(ui._device_rows) == 8
+    assert "/ 8 thiết bị" in ui.device_page_label.text()
+    assert ui._stat_values["total"].text() == "8"
+    trust = Mock(wraps=backend.set_trusted)
+    backend.set_trusted = trust
+    ui.device_table.selectAll()
+    ui.toggle_selected_trust()
+    assert trust.call_count == 8
+    assert len({call.args[0] for call in trust.call_args_list}) == 8
+
+
+def test_details_omit_unavailable_fields_and_values_have_contrast():
+    fields = dict(detail_fields(Device("", "02:11:22:33:44:55", vendor="Unknown", first_seen=None, last_seen=None)))
+    assert fields == {"Địa chỉ MAC (Physical address)": "02:11:22:33:44:55"}
+    def luminance(color):
+        rgb = [int(color[i:i+2], 16) / 255 for i in (1, 3, 5)]
+        linear = [v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4 for v in rgb]
+        return sum(v * w for v, w in zip(linear, (.2126, .7152, .0722)))
+    assert (luminance(TOKENS["surface"]) + .05) / (luminance(TOKENS["value"]) + .05) >= 4.5
+
+
+def test_expanded_device_survives_pagination_and_removal_of_other_rows(layout_ui):
+    _, backend, ui = layout_ui
+    macs = list(ui._device_rows)
+    ui._toggle_device_details(macs[2])
+    backend.list_devices = Mock(return_value=[ui._device_cache[mac] for mac in macs[1:]])
+    ui.refresh_devices()
+    assert ui._detail_row() == ui._device_rows[macs[2]] + 1
+    ui._device_page_size = 3
+    ui.refresh_devices()
+    ui.change_device_page(1)
+    assert ui._detail_row() == -1
+    ui.change_device_page(-1)
+    assert ui._expanded_device_mac == macs[2]
+    assert ui._detail_row() == ui._device_rows[macs[2]] + 1
+
+
+def test_detail_rows_do_not_change_csv_export_or_survive_collapse(layout_ui, monkeypatch, tmp_path):
+    import csv
+    _, backend, ui = layout_ui
+    mac = next(iter(ui._device_rows))
+    ui._toggle_device_details(mac)
+    target = tmp_path / "devices.csv"
+    monkeypatch.setattr("ui.main_window.QFileDialog.getSaveFileName", lambda *a: (str(target), "CSV"))
+    ui.export_csv()
+    with target.open(encoding="utf-8-sig", newline="") as exported:
+        rows = list(csv.reader(exported))
+    assert len(rows) == len(backend.list_devices()) + 1
+    ui._toggle_device_details(mac)
+    assert all(ui.device_table.columnSpan(row, 0) == 1 for row in range(ui.device_table.rowCount()))
+
+
+def test_expansion_rebuilds_fields_without_losing_mac_or_footer(layout_ui):
+    app, backend, ui = layout_ui
+    ui.resize(1000, 640)
+    ui.show()
+    app.processEvents()
+    device = next(iter(ui._device_cache.values()))
+    ui._toggle_device_details(device.mac)
+    backend.list_devices = Mock(return_value=[replace(device, manufacturer="Hãng " + "tên rất dài " * 30,
+                                                      hostname="desktop-updated")])
+    ui.refresh_devices()
+    app.processEvents()
+    assert ui._detail_row() == ui._device_rows[device.mac] + 1
+    assert dict(ui._device_detail_widget._fields)["Tên máy"] == "desktop-updated"
+    assert ui.device_table.horizontalScrollBar().maximum() == 0
+    assert ui.device_footer.geometry().bottom() <= ui.devices_tab.height()
+
+
+def test_long_detail_value_has_enough_height_to_wrap(layout_ui):
+    app, backend, ui = layout_ui
+    ui.resize(1000, 640)
+    ui.show()
+    app.processEvents()
+    device = next(iter(ui._device_cache.values()))
+    backend.list_devices = Mock(return_value=[replace(device, manufacturer="Hãng " + "tên rất dài " * 30)])
+    ui.refresh_devices()
+    ui._toggle_device_details(device.mac)
+    app.processEvents()
+    value, _ = ui._device_detail_widget._rows["Nhà sản xuất"]
+    assert value.height() >= value.heightForWidth(value.width())

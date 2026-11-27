@@ -20,7 +20,6 @@ from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView,
-    QCheckBox,
     QComboBox,
     QDateTimeEdit,
     QDialog,
@@ -50,7 +49,8 @@ from PySide6.QtWidgets import (
 )
 
 from ui.device_columns import DeviceColumn as Col
-from ui.theme import ATTENTION_ROLE, BADGES, LightTable, apply_light_theme, badge_stylesheet
+from ui.device_details import DeviceTable, DeviceDetailsWidget
+from ui.theme import ATTENTION_ROLE, BADGES, CHART_COLORS, TOKENS, LightTable, apply_light_theme, badge_stylesheet
 
 try:
     from pyqtgraph import PlotWidget
@@ -105,7 +105,7 @@ class DeviceDialog(QDialog):
         evidence = QLabel(device.identity_evidence or "Chưa đủ thông tin nhận diện. Bấm Làm mới mạng để thử lại.")
         evidence.setTextFormat(Qt.PlainText)
         evidence.setWordWrap(True)
-        evidence.setStyleSheet("color: #64748B; padding: 8px 0;")
+        evidence.setObjectName("identityEvidence")
         layout.addWidget(evidence)
         explanation = QLabel("Thông tin tự công bố chỉ là gợi ý. Bạn có thể xác nhận loại thiết bị ở trên.")
         explanation.setWordWrap(True)
@@ -137,6 +137,8 @@ class MainWindow(QMainWindow):
         self.backend = backend
         apply_light_theme(QApplication.instance())
         self._device_rows: dict[str, int] = {}
+        self._expanded_device_mac: str | None = None
+        self._device_detail_widget = None
         self._refreshing = False
         self._device_cache = {}
         self._display_alert_context = None
@@ -239,10 +241,10 @@ class MainWindow(QMainWindow):
         statistics = QHBoxLayout()
         statistics.setSpacing(16)
         for key, label, color in (
-            ("total", "Tổng thiết bị đã biết", "#2563EB"),
-            ("online", "Đang online", "#15803D"),
-            ("pending", "Chưa xác minh", "#B45309"),
-            ("untrusted", "Chưa tin cậy", "#C2410C"),
+            ("total", "Tổng thiết bị đã biết", TOKENS["accent"]),
+            ("online", "Đang online", BADGES["success"][1]),
+            ("pending", "Chưa xác minh", BADGES["pending"][1]),
+            ("untrusted", "Chưa tin cậy", BADGES["warning"][1]),
         ):
             card = QFrame()
             card.setObjectName("statCard")
@@ -259,7 +261,7 @@ class MainWindow(QMainWindow):
             shadow = QGraphicsDropShadowEffect(card)
             shadow.setBlurRadius(6)
             shadow.setOffset(0, 1)
-            shadow.setColor(QColor(15, 23, 42, 15))
+            shadow.setColor(QColor(TOKENS["shadow"]))
             card.setGraphicsEffect(shadow)
             statistics.addWidget(card)
         overview_layout.addLayout(statistics)
@@ -370,9 +372,6 @@ class MainWindow(QMainWindow):
         hint.setObjectName("subtitle")
         hint.setWordWrap(True)
         options.addWidget(hint, 1)
-        self.show_network_details = QCheckBox("Hiện MAC / IP")
-        self.show_network_details.toggled.connect(self._toggle_network_columns)
-        options.addWidget(self.show_network_details)
         tools = QPushButton("Công cụ")
         menu = QMenu(tools)
         for title, handler in (("Hoàn tất thiết lập / Bật cảnh báo", self.finish_setup),
@@ -389,19 +388,19 @@ class MainWindow(QMainWindow):
         self.baseline_label = QLabel()
         self.baseline_label.setWordWrap(True)
         layout.addWidget(self.baseline_label)
-        self.device_table = LightTable()
+        self.device_table = DeviceTable()
         self.device_table.setObjectName("deviceTable")
         self.device_table.setColumnCount(len(Col))
         self.device_table.setHorizontalHeaderLabels([
             "THIẾT BỊ", "LOẠI THIẾT BỊ", "NHÀ SẢN XUẤT", "TRẠNG THÁI", "TIN CẬY",
-            "THẤY GẦN NHẤT", "GHI CHÚ", "ĐỊA CHỈ MAC", "ĐỊA CHỈ IP",
+            "THẤY GẦN NHẤT", "GHI CHÚ", "",
         ])
         self.device_table.setAlternatingRowColors(True)
         self.device_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.device_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.device_table.cellChanged.connect(self._handle_device_cell_edit)
         self.device_table.itemChanged.connect(self._handle_device_item_changed)
-        self._toggle_network_columns(False)
+        self.device_table.details_requested.connect(self._toggle_device_details)
         self.device_table.verticalHeader().setDefaultSectionSize(32)
         self.device_table.horizontalHeader().setMinimumHeight(32)
         self.device_table.setMinimumHeight(194)
@@ -427,9 +426,71 @@ class MainWindow(QMainWindow):
         self._device_offset = max(0, self._device_offset + direction * self._device_page_size)
         self.refresh_devices()
 
-    def _toggle_network_columns(self, visible: bool) -> None:
-        for column in (Col.MAC, Col.IP):
-            self.device_table.setColumnHidden(column, not visible)
+    def _reindex_device_rows(self) -> None:
+        self._device_rows = {}
+        for row in range(self.device_table.rowCount()):
+            item = self.device_table.item(row, Col.NAME)
+            if item and item.data(Qt.UserRole):
+                self._device_rows[item.data(Qt.UserRole)] = row
+
+    def _detail_row(self) -> int:
+        if self._device_detail_widget is not None:
+            for row in range(self.device_table.rowCount()):
+                if self.device_table.cellWidget(row, 0) is self._device_detail_widget:
+                    return row
+        return -1
+
+    def _remove_detail_row(self) -> None:
+        row = self._detail_row()
+        if row >= 0:
+            self.device_table.removeRow(row)
+        self._device_detail_widget = None
+        self._reindex_device_rows()
+
+    def _sync_device_details(self) -> None:
+        mac = self._expanded_device_mac
+        if mac not in self._device_rows:
+            self._remove_detail_row()
+        else:
+            row = self._device_rows[mac] + 1
+            if self._detail_row() != row:
+                self._remove_detail_row()
+                row = self._device_rows[mac] + 1
+                self.device_table.insertRow(row)
+                placeholder = QTableWidgetItem()
+                placeholder.setFlags(Qt.NoItemFlags)
+                self.device_table.setItem(row, 0, placeholder)
+                self.device_table.setSpan(row, 0, 1, len(Col))
+                self._device_detail_widget = DeviceDetailsWidget(self._device_cache[mac])
+                self.device_table.setCellWidget(row, 0, self._device_detail_widget)
+                self._reindex_device_rows()
+            else:
+                self._device_detail_widget.update_device(self._device_cache[mac])
+            self.device_table.setRowHeight(row, self._device_detail_widget.sizeHint().height() + 2)
+        for device_mac, row in self._device_rows.items():
+            button = self.device_table.cellWidget(row, Col.EXPAND)
+            expanded = device_mac == mac
+            button.setText("▾" if expanded else "▸")
+            action = "Đóng" if expanded else "Mở"
+            button.setAccessibleName(f"{action} chi tiết {device_title(self._device_cache[device_mac])}")
+            button.setToolTip(f"{action} chi tiết thiết bị (Enter / Space)")
+
+    def _toggle_device_details(self, mac: str) -> None:
+        if mac not in self._device_rows:
+            return
+        table = self.device_table
+        scroll = table.verticalScrollBar().value()
+        self._refreshing = True
+        table.setUpdatesEnabled(False)
+        try:
+            self._remove_detail_row()
+            self._expanded_device_mac = None if self._expanded_device_mac == mac else mac
+            self._sync_device_details()
+            table.setCurrentCell(self._device_rows[mac], Col.EXPAND)
+            table.verticalScrollBar().setValue(scroll)
+        finally:
+            self._refreshing = False
+            table.setUpdatesEnabled(True)
 
     def _create_vpn_strip(self) -> QLabel:
         strip = QLabel()
@@ -501,7 +562,7 @@ class MainWindow(QMainWindow):
 
         self.diagnosis_text = QLabel("Chưa có kết quả chẩn đoán.")
         self.diagnosis_text.setWordWrap(True)
-        self.diagnosis_text.setStyleSheet("font-size: 14px; color: #475569; padding: 2px;")
+        self.diagnosis_text.setObjectName("diagnosisText")
         layout.addWidget(self.diagnosis_text)
 
         self.measurement_table = LightTable(3, 5)
@@ -519,22 +580,22 @@ class MainWindow(QMainWindow):
         self.diagnosis_plot = PlotWidget()
         self.diagnosis_plot.setMinimumHeight(210)
         if PlotWidget is not QWidget:
-            self.diagnosis_plot.setBackground("#FFFFFF")
+            self.diagnosis_plot.setBackground(TOKENS["surface"])
             for axis in ("left", "bottom"):
-                self.diagnosis_plot.getAxis(axis).setPen("#E3E8F0")
-                self.diagnosis_plot.getAxis(axis).setTextPen("#64748B")
+                self.diagnosis_plot.getAxis(axis).setPen(TOKENS["border"])
+                self.diagnosis_plot.getAxis(axis).setTextPen(TOKENS["secondary"])
         layout.addWidget(self.diagnosis_plot, 2)
         self.loss_plot = PlotWidget()
         self.loss_plot.setMinimumHeight(155)
         layout.addWidget(self.loss_plot, 1)
         self._curves, self._loss_curves = {}, {}
         if PlotWidget is not QWidget:
-            self.diagnosis_plot.addLegend(colCount=3, offset=(10, 5), labelTextColor="#475569", brush=(255, 255, 255, 230))
-            self.loss_plot.setBackground("#FFFFFF")
+            self.diagnosis_plot.addLegend(colCount=3, offset=(10, 5), labelTextColor=TOKENS["value"], brush=QColor(TOKENS["legend_surface"]))
+            self.loss_plot.setBackground(TOKENS["surface"])
             self.loss_plot.setLabel("left", "Mất gói", units="%")
             self.loss_plot.setYRange(0, 100)
-            self.loss_plot.addLegend(colCount=3, offset=(10, 5), labelTextColor="#475569", brush=(255, 255, 255, 230))
-            for target, label, color in (("router", "Router", "#2563EB"), ("isp", "Hop sau gateway", "#C2410C"), ("external", "Đích ngoài", "#15803D")):
+            self.loss_plot.addLegend(colCount=3, offset=(10, 5), labelTextColor=TOKENS["value"], brush=QColor(TOKENS["legend_surface"]))
+            for target, label, color in (("router", "Router", CHART_COLORS["router"]), ("isp", "Hop sau gateway", CHART_COLORS["isp"]), ("external", "Đích ngoài", CHART_COLORS["external"])):
                 self._curves[target] = self.diagnosis_plot.plot([], [], pen=color, name=label, connect="finite")
                 self._loss_curves[target] = self.loss_plot.plot([], [], pen=color, name=label, connect="finite")
 
@@ -587,6 +648,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Không tải được thiết bị: {exc}", 15000)
             return
         self._display_connection = self.backend.get_connection_status()
+        scroll = self.device_table.verticalScrollBar().value()
         self._refreshing = True
         self.device_table.setUpdatesEnabled(False)
         try:
@@ -598,11 +660,13 @@ class MainWindow(QMainWindow):
             self.device_page_label.setText(f"Hiện {start+1 if devices else 0}–{min(end, len(devices))} / {len(devices)} thiết bị đã biết")
             self.device_previous.setEnabled(start > 0)
             self.device_next.setEnabled(end < len(devices))
+            if self._expanded_device_mac not in page_macs:
+                self._remove_detail_row()
             for row in reversed(range(self.device_table.rowCount())):
-                mac_item = self.device_table.item(row, Col.MAC)
-                if mac_item and mac_item.text() not in page_macs:
+                item = self.device_table.item(row, Col.NAME)
+                if item and item.data(Qt.UserRole) and item.data(Qt.UserRole) not in page_macs:
                     self.device_table.removeRow(row)
-            self._device_rows = {self.device_table.item(r, Col.MAC).text(): r for r in range(self.device_table.rowCount())}
+            self._reindex_device_rows()
             for key, value in {"total": len(devices), "online": statuses.count("Online"),
                                "pending": sum(v.startswith("Chưa xác minh") for v in statuses),
                                "untrusted": sum(not d.trusted for d in devices)}.items():
@@ -614,7 +678,7 @@ class MainWindow(QMainWindow):
                     self.device_table.insertRow(row)
                     self._device_rows[device.mac] = row
                 values = [device_title(device), type_label(device), manufacturer_label(device), status, "",
-                          device.last_seen.strftime("%d/%m %H:%M:%S"), device.note or "", device.mac, device.ip]
+                          device.last_seen.strftime("%d/%m %H:%M:%S"), device.note or ""]
                 for column, value in enumerate(values):
                     item = self.device_table.item(row, column)
                     if item is None:
@@ -635,10 +699,13 @@ class MainWindow(QMainWindow):
                         state = Qt.Checked if device.trusted else Qt.Unchecked
                         if item.checkState() != state:
                             item.setCheckState(state)
-            for column, width in ((Col.NAME, 220), (Col.TYPE, 210), (Col.MANUFACTURER, 205),
-                                  (Col.STATUS, 200), (Col.LAST_SEEN, 150), (Col.NOTE, 120), (Col.MAC, 176)):
-                self.device_table.setColumnWidth(column, width)
-            self.device_table.horizontalHeader().setStretchLastSection(True)
+                if self.device_table.cellWidget(row, Col.EXPAND) is None:
+                    button = QPushButton("▸")
+                    button.setObjectName("deviceExpander")
+                    button.clicked.connect(lambda checked=False, mac=device.mac: self._toggle_device_details(mac))
+                    self.device_table.setCellWidget(row, Col.EXPAND, button)
+            self._sync_device_details()
+            self.device_table.verticalScrollBar().setValue(scroll)
             try:
                 first = self.backend.is_first_run()
                 self.baseline_label.setText("Chưa bật cảnh báo thiết bị chưa tin cậy. Kiểm tra danh sách, sau đó chọn Công cụ → Hoàn tất thiết lập." if first else "Đã bật cảnh báo thiết bị chưa tin cậy cho hồ sơ mạng này. MAC/ARP là thông tin quan sát, không xác thực danh tính.")
@@ -754,13 +821,13 @@ class MainWindow(QMainWindow):
             return
 
         self.diagnosis_plot.showGrid(True, True, alpha=0.15)
-        self.diagnosis_plot.setLabel("left", "RTT", units="ms", color="#64748B")
-        self.diagnosis_plot.setLabel("bottom", "Thời gian so với hiện tại", units="s", color="#64748B")
+        self.diagnosis_plot.setLabel("left", "RTT", units="ms", color=TOKENS["secondary"])
+        self.diagnosis_plot.setLabel("bottom", "Thời gian so với hiện tại", units="s", color=TOKENS["secondary"])
 
         for target, label, color in [
-            ("router", "Router", "#2563EB"),
-            ("isp", "Hop sau gateway", "#C2410C"),
-            ("external", "Internet", "#15803D"),
+            ("router", "Router", CHART_COLORS["router"]),
+            ("isp", "Hop sau gateway", CHART_COLORS["isp"]),
+            ("external", "Internet", CHART_COLORS["external"]),
         ]:
             samples = history.get(target, [])
             if not samples:
@@ -793,9 +860,9 @@ class MainWindow(QMainWindow):
         self.on_scan_progress_changed(self.backend.get_scan_progress())
         if status.get("connected"):
             self.connection_label.setText(
-                f"Card: <b style='color:#1E293B'>{escape(status['name'])}</b> &nbsp; · &nbsp; "
-                f"IPv4: <b style='color:#1E293B'>{escape(status['ip'])}/{escape(status['netmask'])}</b>"
-                f" &nbsp; · &nbsp; Gateway: <b style='color:#1E293B'>{escape(status['gateway'] or 'chưa có')}</b>"
+                f"Card: <b style='color:{TOKENS['text']}'>{escape(status['name'])}</b> &nbsp; · &nbsp; "
+                f"IPv4: <b style='color:{TOKENS['text']}'>{escape(status['ip'])}/{escape(status['netmask'])}</b>"
+                f" &nbsp; · &nbsp; Gateway: <b style='color:{TOKENS['text']}'>{escape(status['gateway'] or 'chưa có')}</b>"
             )
         elif self.backend.get_alert_context()["mode"] == "history":
             self.connection_label.setText("Đang xem hồ sơ lịch sử đã chọn; giám sát đang dừng.")
@@ -885,8 +952,8 @@ class MainWindow(QMainWindow):
             self.schedule_devices()
 
     def _row_to_device(self, row_index: int) -> Device | None:
-        item = self.device_table.item(row_index, Col.MAC)
-        return self._device_cache.get(item.text()) if item else None
+        item = self.device_table.item(row_index, Col.NAME)
+        return self._device_cache.get(item.data(Qt.UserRole)) if item else None
 
     def trust_all_devices(self) -> None:
         if not self._can_edit_displayed():

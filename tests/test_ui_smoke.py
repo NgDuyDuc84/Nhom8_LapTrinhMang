@@ -85,7 +85,8 @@ def test_real_scan_updates_ui_and_marks_cached_devices_unverified(real_ui):
     window.refresh_devices()
     row = window._device_rows[iface.mac]
     assert window.device_table.item(row, Col.NAME).text() == 'Máy tính này'
-    assert window.device_table.item(row, Col.IP).text() == iface.ip
+    window._toggle_device_details(iface.mac)
+    assert dict(window._device_detail_widget._fields)['Địa chỉ IP'] == iface.ip
     assert window.device_table.item(row, Col.STATUS).text() == 'Online'
     assert 'MAC riêng tư' in window.device_table.item(row, Col.MANUFACTURER).text()
     backend._emit_connection(None)

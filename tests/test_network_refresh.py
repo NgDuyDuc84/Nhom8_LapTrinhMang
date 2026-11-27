@@ -432,3 +432,20 @@ def test_backend_start_wires_refresh_to_real_service_workers(monkeypatch, ui, if
     assert not backend.get_refresh_status()["errors"]
     assert backend.get_device_status(next(d for d in backend.list_devices() if d.mac == iface.mac)) == "Online"
     assert "Đã làm mới mạng lúc" in window.refresh_status_label.text()
+
+
+def test_refresh_scan_keeps_expanded_device_details(running_network):
+    backend, window, app, state = running_network
+    window.refresh_devices()
+    mac = state["entries"][0].mac
+    window._toggle_device_details(mac)
+    details = window._device_detail_widget
+    state["entries"].append(ScanEntry("192.168.1.30", "00:11:22:33:44:77"))
+    window.refresh_action.click()
+    wait_for_refresh(backend, window, app)
+    window.refresh_devices()
+    assert window._expanded_device_mac == mac
+    assert window._device_detail_widget is details
+    assert window._detail_row() == window._device_rows[mac] + 1
+    assert len(window._device_rows) == 2
+    assert window.device_table.rowCount() == 3

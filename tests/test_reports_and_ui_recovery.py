@@ -246,11 +246,11 @@ def test_large_device_list_is_paginated_and_edits_target_visible_mac(window):
     assert ui.device_table.rowCount() == 250
     assert ui._stat_values["total"].text() == "16382"
     assert ui.device_next.isEnabled() and not ui.device_previous.isEnabled()
-    first_mac = ui.device_table.item(0, Col.MAC).text()
+    first_mac = ui.device_table.item(0, Col.NAME).data(Qt.UserRole)
     ui.change_device_page(65)
     assert ui.device_table.rowCount() == 132
     assert not ui.device_next.isEnabled() and ui.device_previous.isEnabled()
-    last_page_mac = ui.device_table.item(0, Col.MAC).text()
+    last_page_mac = ui.device_table.item(0, Col.NAME).data(Qt.UserRole)
     assert last_page_mac != first_mac
     ui.device_table.item(0, Col.TRUSTED).setCheckState(Qt.Checked)
     assert repository.get_device(last_page_mac).trusted
