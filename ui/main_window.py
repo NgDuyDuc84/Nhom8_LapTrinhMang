@@ -14,6 +14,7 @@ if __name__ == "__main__":
 from models import now
 from html import escape
 from pathlib import Path
+import math
 
 from PySide6.QtCore import QDateTime, Qt, Slot, QTimer, QTimeZone
 from PySide6.QtGui import QColor, QIcon
@@ -43,6 +44,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QTableWidgetItem,
+    QTabWidget,
+    QHeaderView,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -53,7 +56,7 @@ from ui.device_details import DeviceTable, DeviceDetailsWidget
 from ui.theme import ATTENTION_ROLE, NOTE_ROLE, BADGES, CHART_COLORS, TOKENS, HeaderTabs, LightTable, apply_light_theme, badge_stylesheet
 
 try:
-    from pyqtgraph import PlotWidget
+    from ui.network_plot import HistoryPlot as PlotWidget
 except Exception:  # pragma: no cover - fallback nếu môi trường thiếu pyqtgraph
     PlotWidget = QWidget
 
@@ -169,7 +172,7 @@ class MainWindow(QMainWindow):
         logo = QWidget()
         logo.setFixedHeight(TOKENS["header_height"])
         logo_layout = QHBoxLayout(logo)
-        logo_layout.setContentsMargins(TOKENS["space_16"], 0, TOKENS["logo_gap"], 0)
+        logo_layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_0"], TOKENS["logo_gap"], TOKENS["space_0"])
         logo_layout.addWidget(brand)
 
         self.refresh_action = QPushButton("Làm mới mạng")
@@ -188,12 +191,12 @@ class MainWindow(QMainWindow):
 
         central = QWidget()
         main_layout = QVBoxLayout(central)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(12)
+        main_layout.setContentsMargins(TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"])
+        main_layout.setSpacing(TOKENS["space_12"])
         self.network_overview = QWidget()
         self.network_overview.setObjectName("networkOverview")
         overview_layout = QVBoxLayout(self.network_overview)
-        overview_layout.setContentsMargins(0, 0, 0, 0)
+        overview_layout.setContentsMargins(TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"])
         overview_layout.setSpacing(TOKENS["space_4"])
         self.connection_label = QLabel()
         self.connection_label.setObjectName("connection")
@@ -225,7 +228,7 @@ class MainWindow(QMainWindow):
         overview_layout.addWidget(self.environment_label)
         self._stat_values = {}
         statistics = QHBoxLayout()
-        statistics.setSpacing(16)
+        statistics.setSpacing(TOKENS["space_16"])
         for key, label, color in (
             ("total", "Tổng thiết bị đã biết", TOKENS["accent"]),
             ("online", "Đang online", BADGES["success"][1]),
@@ -251,7 +254,7 @@ class MainWindow(QMainWindow):
             shadow.setColor(QColor(TOKENS["shadow"]))
             card.setGraphicsEffect(shadow)
             statistics.addWidget(card)
-        overview_layout.addLayout(statistics)
+        overview_layout.insertLayout(1, statistics)
         self.tabs = HeaderTabs()
         self.tabs.setCornerWidget(logo, Qt.TopLeftCorner)
         main_layout.addWidget(self.tabs)
@@ -346,7 +349,7 @@ class MainWindow(QMainWindow):
     def _init_devices_tab(self) -> None:
         layout = QVBoxLayout(self.devices_tab)
         layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
-        layout.setSpacing(6)
+        layout.setSpacing(TOKENS["space_6"])
         self.overview_scroll = QScrollArea()
         self.overview_scroll.setObjectName("overviewScroll")
         self.overview_scroll.setFrameShape(QFrame.NoFrame)
@@ -410,7 +413,7 @@ class MainWindow(QMainWindow):
         self.device_footer = QWidget()
         self.device_footer.setObjectName("deviceFooter")
         self.device_footer.setLayout(pages)
-        pages.setContentsMargins(0, 0, 0, 0)
+        pages.setContentsMargins(TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"])
         layout.addWidget(self.device_footer)
 
     def _update_device_selection_actions(self) -> None:
@@ -570,72 +573,65 @@ class MainWindow(QMainWindow):
         layout.addLayout(filters)
         self.alert_list = QListWidget()
         self.alert_list.setWordWrap(True)
-        self.alert_list.setSpacing(4)
+        self.alert_list.setSpacing(TOKENS["space_4"])
         layout.addWidget(self.alert_list)
 
     def _init_diagnosis_tab(self) -> None:
-        outer = QVBoxLayout(self.diagnosis_tab)
-        outer.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        contents = QWidget()
-        scroll.setWidget(contents)
-        outer.addWidget(self._create_vpn_strip())
-        outer.addWidget(scroll, 1)
-        layout = QVBoxLayout(contents)
+        layout = QVBoxLayout(self.diagnosis_tab)
         layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
-        layout.setSpacing(12)
+        layout.setSpacing(TOKENS["space_6"])
+        layout.addWidget(self._create_vpn_strip())
         top = QHBoxLayout()
+        top.setSpacing(TOKENS["space_12"])
         self.verdict_label = QLabel("Đang chờ dữ liệu...")
-        self.verdict_label.setStyleSheet(badge_stylesheet("pending", large=True))
-        top.addWidget(self.verdict_label, 0, Qt.AlignLeft)
-        top.addStretch()
-        layout.addLayout(top)
-
+        self.verdict_label.setStyleSheet(badge_stylesheet("pending"))
+        top.addWidget(self.verdict_label, 0, Qt.AlignTop)
         self.diagnosis_text = QLabel("Chưa có kết quả chẩn đoán.")
         self.diagnosis_text.setWordWrap(True)
         self.diagnosis_text.setObjectName("diagnosisText")
-        layout.addWidget(self.diagnosis_text)
+        self.diagnosis_text.setMaximumHeight(TOKENS["diagnosis_text_max_height"])
+        self.diagnosis_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        top.addWidget(self.diagnosis_text, 1)
+        layout.addLayout(top)
 
         self.measurement_table = LightTable(3, 5)
         self.measurement_table.setHorizontalHeaderLabels([
             "MỐC", "ĐỊA CHỈ ĐÍCH", "RTT GẦN NHẤT", "MẤT GÓI (30 MẪU LỊCH SỬ)", "TRẠNG THÁI MẪU MỚI",
         ])
+        for column in range(self.measurement_table.columnCount()):
+            header = self.measurement_table.horizontalHeaderItem(column)
+            header.setToolTip(header.text())
         self.measurement_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.measurement_table.setFixedHeight(190)
-        self.measurement_table.horizontalHeader().setStretchLastSection(True)
+        self.measurement_table.verticalHeader().setDefaultSectionSize(TOKENS["measurement_row_height"])
+        self.measurement_table.horizontalHeader().setFixedHeight(TOKENS["measurement_header_height"])
+        self.measurement_table.setFixedHeight(TOKENS["measurement_header_height"] + 3 * TOKENS["measurement_row_height"] + TOKENS["space_2"])
+        self.measurement_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         layout.addWidget(self.measurement_table)
-        history_caption = QLabel("Lịch sử RTT trong 30 phút · Khoảng trống là mẫu không có phản hồi")
-        history_caption.setObjectName("subtitle")
-        layout.addWidget(history_caption)
 
+        # Hai lịch sử dùng chung diện tích, mỗi biểu đồ luôn hiện trọn trong cửa sổ nhỏ.
+        self.chart_tabs = QTabWidget()
+        self.chart_tabs.setObjectName("chartTabs")
+        self.chart_tabs.tabBar().setFixedHeight(TOKENS["chart_tab_height"])
+        self.chart_tabs.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.diagnosis_plot = PlotWidget()
-        self.diagnosis_plot.setMinimumHeight(210)
-        if PlotWidget is not QWidget:
-            self.diagnosis_plot.setBackground(TOKENS["surface"])
-            for axis in ("left", "bottom"):
-                self.diagnosis_plot.getAxis(axis).setPen(TOKENS["border"])
-                self.diagnosis_plot.getAxis(axis).setTextPen(TOKENS["secondary"])
-        layout.addWidget(self.diagnosis_plot, 2)
-        self.loss_plot = PlotWidget()
-        self.loss_plot.setMinimumHeight(155)
-        layout.addWidget(self.loss_plot, 1)
+        self.loss_plot = PlotWidget(kind="loss") if PlotWidget is not QWidget else QWidget()
+        self.chart_tabs.addTab(self.diagnosis_plot, "Lịch sử RTT · 30 phút")
+        self.chart_tabs.addTab(self.loss_plot, "Mất gói")
+        self.chart_tabs.setTabToolTip(0, "Lịch sử RTT trong 30 phút · Khoảng trống là mẫu không có phản hồi")
+        layout.addWidget(self.chart_tabs, 1)
         self._curves, self._loss_curves = {}, {}
         if PlotWidget is not QWidget:
-            self.diagnosis_plot.addLegend(colCount=3, offset=(10, 5), labelTextColor=TOKENS["value"], brush=QColor(TOKENS["legend_surface"]))
-            self.loss_plot.setBackground(TOKENS["surface"])
-            self.loss_plot.setLabel("left", "Mất gói", units="%")
-            self.loss_plot.setYRange(0, 100)
-            self.loss_plot.addLegend(colCount=3, offset=(10, 5), labelTextColor=TOKENS["value"], brush=QColor(TOKENS["legend_surface"]))
-            for target, label, color in (("router", "Router", CHART_COLORS["router"]), ("isp", "Hop sau gateway", CHART_COLORS["isp"]), ("external", "Đích ngoài", CHART_COLORS["external"])):
+            self.diagnosis_plot.addLegend(colCount=3, offset=(TOKENS["space_10"], TOKENS["space_6"]), labelTextColor=TOKENS["value"], brush=QColor(TOKENS["legend_surface"]))
+            self.loss_plot.addLegend(colCount=3, offset=(TOKENS["space_10"], TOKENS["space_6"]), labelTextColor=TOKENS["value"], brush=QColor(TOKENS["legend_surface"]))
+            for target, label in (("router", "Router"), ("isp", "Hop sau gateway"), ("external", "Đích ngoài")):
+                color = CHART_COLORS[target]
                 self._curves[target] = self.diagnosis_plot.plot([], [], pen=color, name=label, connect="finite")
                 self._loss_curves[target] = self.loss_plot.plot([], [], pen=color, name=label, connect="finite")
 
     def _init_report_tab(self) -> None:
         layout = QVBoxLayout(self.report_tab)
         layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
-        layout.setSpacing(16)
+        layout.setSpacing(TOKENS["space_16"])
         layout.addWidget(self._create_vpn_strip())
         form = QFormLayout()
         initial = QDateTime.fromString(now().isoformat(timespec="seconds") + "+07:00", Qt.ISODate)
@@ -724,7 +720,7 @@ class MainWindow(QMainWindow):
                     if item.text() != str(value):
                         item.setText(str(value))
                     item.setData(Qt.UserRole, device.mac)
-                    item.setToolTip(device.identity_evidence if column == Col.TYPE else str(value))
+                    item.setToolTip(str(value) + ("\n" + device.identity_evidence if column == Col.TYPE and device.identity_evidence else ""))
                     if column == Col.NAME:
                         item.setData(NOTE_ROLE, bool(device.note))
                         item.setData(ATTENTION_ROLE, "warning" if not device.trusted else None)
@@ -829,10 +825,11 @@ class MainWindow(QMainWindow):
         tone = "success" if verdict == "ok" else (
             "danger" if verdict in {"home_issue", "isp_issue", "internet_issue"} else "pending"
         )
-        self.verdict_label.setStyleSheet(badge_stylesheet(tone, large=True))
+        self.verdict_label.setStyleSheet(badge_stylesheet(tone))
         self.diagnosis_text.setText(latest.text if latest else
                                     "Chưa có kết luận từ bộ chẩn đoán trong phiên hiện tại.")
 
+        self.diagnosis_text.setToolTip(self.diagnosis_text.text())
         results = self._measurements.get("results", {})
         statuses = self._measurements.get("status", {})
         addresses = self._measurements.get("addresses", {})
@@ -847,18 +844,17 @@ class MainWindow(QMainWindow):
             values = [label, addresses.get(target) or "—", rtt,
                       f"{loss:.1f}%" if loss is not None else "—", status]
             for column, value in enumerate(values):
-                self.measurement_table.setItem(row, column, QTableWidgetItem(value))
-        self.measurement_table.resizeColumnsToContents()
+                item = QTableWidgetItem(value)
+                item.setToolTip(value)
+                self.measurement_table.setItem(row, column, item)
 
         if PlotWidget is QWidget:
             self.diagnosis_plot.setVisible(False)
             self.loss_plot.setVisible(False)
             return
 
-        self.diagnosis_plot.showGrid(True, True, alpha=0.15)
-        self.diagnosis_plot.setLabel("left", "RTT", units="ms", color=TOKENS["secondary"])
-        self.diagnosis_plot.setLabel("bottom", "Thời gian so với hiện tại", units="s", color=TOKENS["secondary"])
-
+        valid_rtts = []
+        stamp = now()
         for target, label, color in [
             ("router", "Router", CHART_COLORS["router"]),
             ("isp", "Hop sau gateway", CHART_COLORS["isp"]),
@@ -869,20 +865,24 @@ class MainWindow(QMainWindow):
                 self._curves[target].setData([], [])
                 self._loss_curves[target].setData([], [])
                 continue
-            stamp = now()
-            x = [(sample.ts - stamp).total_seconds() for sample in samples]
-            y = [sample.rtt_ms if sample.rtt_ms is not None else float("nan") for sample in samples]
+            samples = [sample for sample in samples if -1800 <= (sample.ts - stamp).total_seconds() <= 0]
+            x = [(sample.ts - stamp).total_seconds() / 60 for sample in samples]
+            y = [sample.rtt_ms if (sample.rtt_ms is not None and math.isfinite(sample.rtt_ms)
+                                  and sample.rtt_ms >= 0 and sample.status in {"ok", "timeout"})
+                 else float("nan") for sample in samples]
             # Chèn khoảng trống nếu không có mẫu hoặc đổi phiên/địa chỉ.
             xx, yy, loss_y = [], [], []
             previous = None
             for sample, px, py in zip(samples, x, y):
                 if previous and ((sample.ts-previous.ts).total_seconds() > 10 or sample.session_id != previous.session_id or sample.address != previous.address):
-                    xx.append(px-.001); yy.append(float("nan")); loss_y.append(float("nan"))
+                    xx.append(px - .001 / 60); yy.append(float("nan")); loss_y.append(float("nan"))
                 xx.append(px); yy.append(py if sample.status in {"ok", "timeout"} else float("nan"))
                 loss_y.append(sample.loss_pct if sample.status in {"ok", "timeout"} else float("nan"))
                 previous = sample
+            valid_rtts.extend(value for value in yy if math.isfinite(value))
             self._curves[target].setData(xx, yy, connect="finite")
             self._loss_curves[target].setData(xx, loss_y, connect="finite")
+        self.diagnosis_plot.update_rtt_scale(valid_rtts)
 
     @Slot(object)
     def on_connection_changed(self, status: dict) -> None:

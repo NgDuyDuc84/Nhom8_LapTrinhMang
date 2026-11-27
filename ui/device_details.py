@@ -36,8 +36,7 @@ class DeviceTable(LightTable):
         header.setMinimumSectionSize(TOKENS["expander_width"])
         header.setSectionResizeMode(QHeaderView.ResizeToContents)
         header.setSectionResizeMode(Col.NAME, QHeaderView.Stretch)
-        for column, width in ((Col.TRUSTED, TOKENS["trust_width"]), (Col.EXPAND, TOKENS["expander_width"]),
-                              ):
+        for column, width in ((Col.TRUSTED, TOKENS["trust_width"]), (Col.EXPAND, TOKENS["expander_width"])):
             header.setSectionResizeMode(column, QHeaderView.Fixed)
             self.setColumnWidth(column, width)
 
@@ -74,8 +73,8 @@ class DeviceDetailsWidget(QFrame):
         self._rows = {}
         self._fields = []
         self._layout = QVBoxLayout(self)
-        self._layout.setContentsMargins(14, 4, 14, 4)
-        self._layout.setSpacing(0)
+        self._layout.setContentsMargins(TOKENS["space_14"], TOKENS["space_4"], TOKENS["space_14"], TOKENS["space_4"])
+        self._layout.setSpacing(TOKENS["space_0"])
         self.update_device(device)
 
     def update_device(self, device):
@@ -90,8 +89,8 @@ class DeviceDetailsWidget(QFrame):
                 row = QFrame()
                 row.setObjectName("detailFirstRow" if index == 0 else "detailRow")
                 line = QHBoxLayout(row)
-                line.setContentsMargins(0, 4, 0, 4)
-                line.setSpacing(16)
+                line.setContentsMargins(TOKENS["space_0"], TOKENS["space_4"], TOKENS["space_0"], TOKENS["space_4"])
+                line.setSpacing(TOKENS["space_16"])
                 caption = QLabel(key)
                 caption.setObjectName("detailCaption")
                 button = None

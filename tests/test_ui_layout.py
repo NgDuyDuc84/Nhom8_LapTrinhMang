@@ -66,6 +66,10 @@ def test_capture_layout_when_requested(layout_ui):
     output = Path(__file__).resolve().parents[1] / "screenshots" / "compact"
     output.mkdir(parents=True, exist_ok=True)
     ui.show()
+    app.processEvents()
+    if step == "4":
+        assert (ui.width(), ui.height()) == (1024, 672)
+        assert ui.grab().save(str(output / "step4_mac_dinh_1024x672.png"))
     for width, height in ((1280, 720), (1000, 640)):
         ui.resize(width, height)
         for index, name in enumerate(("thiet_bi", "canh_bao", "chan_doan", "bao_cao")):
@@ -73,12 +77,17 @@ def test_capture_layout_when_requested(layout_ui):
             app.processEvents()
             assert (ui.width(), ui.height()) == (width, height)
             assert ui.grab().save(str(output / f"step{step}_{name}_{width}x{height}.png"))
-            if step == "3" and index == 0:
+            if step in ("3", "4") and index == 0:
                 mac = next(iter(ui._device_rows))
                 ui._toggle_device_details(mac)
                 app.processEvents()
                 assert ui.grab().save(str(output / f"step{step}_chi_tiet_{width}x{height}.png"))
                 ui._toggle_device_details(mac)
+            if step == "4" and index == 2:
+                ui.chart_tabs.setCurrentIndex(1)
+                app.processEvents()
+                assert ui.grab().save(str(output / f"step4_mat_goi_{width}x{height}.png"))
+                ui.chart_tabs.setCurrentIndex(0)
 
 
 def test_small_window_keeps_footer_and_five_rows(layout_ui):

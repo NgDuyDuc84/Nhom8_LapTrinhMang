@@ -1,0 +1,19 @@
+{
+  "elapsed_seconds": 300.07,
+  "updates": 292,
+  "window": [
+    1000,
+    640
+  ],
+  "range": [
+    [
+      -30,
+      0
+    ],
+    [
+      0.0,
+      20.0
+    ]
+  ],
+  "curves_and_legend_preserved": true
+}

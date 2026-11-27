@@ -38,13 +38,16 @@ TOKENS = {
     "window_width": 1024, "window_height": 672,
     "window_min_width": 1000, "window_min_height": 640, "header_height": 64,
     "logo_gap": 32, "device_row_height": 56, "device_header_height": 44,
+    "plot_min_height": 240, "plot_grid_alpha": .15, "chart_tab_height": 28,
+    "measurement_row_height": 28, "measurement_header_height": 30,
+    "diagnosis_text_max_height": 48,
     "note_max_height": 140, "note_min_height": 32, "note_edit_height": 64,
     "detail_caption_width": 235, "note_dot_size": 6,
     "cell_padding": 16, "stat_height": 72, "overview_max_height": 148,
     "overview_min_height": 92, "overview_height_base": 640,
     "device_table_min_height": 160, "manufacturer_width": 140, "note_width": 100, "trust_width": 72, "expander_width": 40,
     "radius_card": 10, "radius_banner": 8, "radius_control": 7, "radius_small": 4,
-    **{f"space_{n}": n for n in (0, 1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 32)},
+    **{f"space_{n}": n for n in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 16, 18, 20, 24, 32)},
 }
 CHART_COLORS = {"router": ACCENT, "isp": BADGES["warning"][1], "external": BADGES["success"][1]}
 
@@ -54,12 +57,12 @@ NOTE_ROLE = int(Qt.UserRole) + 11
 STYLESHEET = Template("""
 QWidget { color: ${text}; font-family: '${font_family}'; font-size: ${font_base}px; }
 QMainWindow, QDialog { background: ${background}; }
-QToolTip { background: ${surface}; color: ${text}; border: 1px solid ${border}; padding: 6px; }
+QToolTip { background: ${surface}; color: ${text}; border: 1px solid ${border}; padding: ${space_6}px; }
 QLabel { background: transparent; }
-QLabel#brand { font-size: ${font_brand}px; font-weight: 700; padding: 4px 16px 4px 8px; }
+QLabel#brand { font-size: ${font_brand}px; font-weight: 700; padding: ${space_4}px ${space_16}px ${space_4}px ${space_8}px; }
 QLabel#pageTitle { font-size: ${font_title}px; font-weight: 700; }
 QLabel#subtitle { color: ${secondary}; }
-QLabel#connection { color: ${value}; font-size: ${font_caption}px; padding: 0; border: none; }
+QLabel#connection { color: ${value}; font-size: ${font_caption}px; padding: ${space_0}px; border: none; }
 QLabel#environment { background: ${warning_background}; color: ${warning_text}; padding: ${space_4}px ${space_8}px;
     border: 1px solid ${warning_border}; border-radius: ${radius_banner}px; }
 QLabel#scanProgress { color: ${secondary}; font-size: ${font_caption}px; }
@@ -67,9 +70,9 @@ QFrame#statCard { background: ${surface}; border: 1px solid ${border}; border-ra
 QLabel#statValue { font-size: ${font_stat}px; font-weight: 700; color: ${text}; }
 QLabel#statCaption { color: ${secondary}; font-size: ${font_caption}px; }
 QToolBar { background: ${surface}; border: none; border-bottom: 1px solid ${border};
-    padding: 6px 12px; spacing: 6px; }
+    padding: ${space_6}px ${space_12}px; spacing: 6px; }
 QPushButton { background: ${surface}; color: ${text}; border: 1px solid ${control_border};
-    border-radius: ${radius_control}px; padding: 8px 13px; font-weight: 600; min-height: 18px; }
+    border-radius: ${radius_control}px; padding: ${space_8}px ${space_13}px; font-weight: 600; min-height: 18px; }
 QPushButton:hover { background: ${hover}; border-color: ${hover_border}; }
 QPushButton:pressed { background: ${selection}; }
 QPushButton:focus { border-color: ${accent}; }
@@ -80,32 +83,33 @@ QPushButton[primary="true"]:pressed { background: ${accent_pressed}; }
 QTabWidget::pane { border: none; background: transparent; }
 QTabBar { background: ${surface}; }
 QTabBar::tab { background: transparent; color: ${secondary}; border: none;
-    border-bottom: 2px solid transparent; padding: 0 ${space_20}px; min-height: 62px; margin-right: 0; font-weight: 600; }
+    border-bottom: 2px solid transparent; padding: ${space_0}px ${space_20}px; min-height: 62px; margin-right: ${space_0}px; font-weight: 600; }
 QTabBar::tab:selected { color: ${accent}; border-bottom: 2px solid ${accent}; }
 QTabBar::tab:hover:!selected { color: ${text}; background: ${hover}; }
+QTabWidget#chartTabs QTabBar::tab { min-height: 26px; padding: ${space_0}px ${space_12}px; font-size: ${font_caption}px; }
 QTableWidget, QListWidget, QTextEdit, QPlainTextEdit { background: ${surface}; alternate-background-color: ${alternate};
     color: ${text}; border: 1px solid ${border}; border-radius: ${radius_card}px;
     selection-background-color: ${selection}; selection-color: ${text}; outline: none; }
 QTableWidget { gridline-color: ${divider}; }
 QHeaderView { background: ${header}; }
 QHeaderView::section { background: ${header}; color: ${secondary}; font-size: ${font_header}px;
-    font-weight: 600; padding: 7px 10px; border: none; border-bottom: 1px solid ${border}; }
+    font-weight: 600; padding: ${space_7}px ${space_10}px; border: none; border-bottom: 1px solid ${border}; }
 QTableCornerButton::section { background: ${header}; border: none; }
-QListWidget { padding: 8px; }
-QListWidget::item { padding: 12px; margin: 3px; border: 1px solid ${border}; border-radius: ${radius_banner}px; }
+QListWidget { padding: ${space_8}px; }
+QListWidget::item { padding: ${space_12}px; margin: ${space_3}px; border: 1px solid ${border}; border-radius: ${radius_banner}px; }
 QListWidget::item:hover { background: ${hover}; }
 QListWidget::item:selected { background: ${selection}; color: ${text}; }
 QLineEdit, QDateTimeEdit, QComboBox, QSpinBox { background: ${surface}; color: ${text};
-    border: 1px solid ${control_border}; border-radius: ${radius_control}px; padding: 8px 10px;
+    border: 1px solid ${control_border}; border-radius: ${radius_control}px; padding: ${space_8}px ${space_10}px;
     selection-background-color: ${selection}; selection-color: ${text}; }
 QLineEdit:focus, QDateTimeEdit:focus, QComboBox:focus { border-color: ${accent}; }
-QTextEdit { padding: 12px; }
-QMenu { background: ${surface}; color: ${text}; border: 1px solid ${border}; padding: 5px; }
-QMenu::item { padding: 7px 18px; border-radius: ${radius_small}px; }
+QTextEdit { padding: ${space_12}px; }
+QMenu { background: ${surface}; color: ${text}; border: 1px solid ${border}; padding: ${space_5}px; }
+QMenu::item { padding: ${space_7}px ${space_18}px; border-radius: ${radius_small}px; }
 QMenu::item:selected { background: ${hover}; color: ${accent}; }
-QMenu::separator { height: 1px; background: ${border}; margin: 5px; }
-QScrollBar:vertical { background: ${background}; width: 10px; margin: 2px; }
-QScrollBar:horizontal { background: ${background}; height: 10px; margin: 2px; }
+QMenu::separator { height: 1px; background: ${border}; margin: ${space_5}px; }
+QScrollBar:vertical { background: ${background}; width: 10px; margin: ${space_2}px; }
+QScrollBar:horizontal { background: ${background}; height: 10px; margin: ${space_2}px; }
 QScrollBar::handle { background: ${scrollbar}; border-radius: ${radius_small}px; min-height: 24px; min-width: 24px; }
 QScrollBar::handle:hover { background: ${muted}; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0px; height: 0px; }
@@ -114,19 +118,19 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QScrollArea#overviewScroll { background: transparent; border: none; }
 QLabel#vpnStrip { background: ${warning_background}; color: ${warning_text};
     border: 1px solid ${warning_border}; border-radius: ${radius_banner}px;
-    font-size: ${font_caption}px; padding: 4px 12px; }
-QLabel#identityEvidence { color: ${secondary}; padding: 8px 0; }
-QLabel#diagnosisText { font-size: ${font_diagnosis}px; color: ${value}; padding: 2px; }
+    font-size: ${font_caption}px; padding: ${space_4}px ${space_12}px; }
+QLabel#identityEvidence { color: ${secondary}; padding: ${space_8}px ${space_0}px; }
+QLabel#diagnosisText { font-size: ${font_diagnosis}px; color: ${value}; padding: ${space_2}px; }
 QFrame#deviceDetails { background: ${surface}; border: 1px solid ${border}; border-radius: ${radius_card}px; }
 QFrame#detailRow { background: ${surface}; border: none; border-top: 1px solid ${border}; }
 QFrame#detailFirstRow { background: ${surface}; border: none; }
 QLabel#detailCaption { color: ${text}; }
 QLabel#detailValue { color: ${value}; }
-QPlainTextEdit#detailNote { color: ${value}; background: ${surface}; border: none; padding: 0; }
+QPlainTextEdit#detailNote { color: ${value}; background: ${surface}; border: none; padding: ${space_0}px; }
 QPlainTextEdit#detailNote[empty="true"] { color: ${secondary}; }
-QPushButton#detailCopy { min-width: 66px; padding: 4px 10px; }
+QPushButton#detailCopy { min-width: 66px; padding: ${space_4}px ${space_10}px; }
 QPushButton#deviceExpander { background: transparent; border: none; border-radius: ${radius_control}px;
-    color: ${secondary}; font-size: ${font_expander}px; padding: 0; min-height: 0; }
+    color: ${secondary}; font-size: ${font_expander}px; padding: ${space_0}px; min-height: 0; }
 QPushButton#deviceExpander:hover { background: ${hover}; color: ${accent}; }
 QPushButton#deviceExpander:focus { border: 1px solid ${accent}; }
 """).substitute(TOKENS)
@@ -158,7 +162,9 @@ def apply_light_theme(app: QApplication) -> None:
 
 def badge_stylesheet(tone: str, *, large: bool = False, compact: bool = False) -> str:
     background, foreground = BADGES[tone]
-    padding = "3px 8px" if compact else "8px 12px"
+    vertical = TOKENS["space_3"] if compact else TOKENS["space_8"]
+    horizontal = TOKENS["space_8"] if compact else TOKENS["space_12"]
+    padding = f"{vertical}px {horizontal}px"
     size = TOKENS["font_caption"] if compact else TOKENS["font_badge_large"] if large else TOKENS["font_base"]
     return (f"background: {background}; color: {foreground}; border-radius: {TOKENS['radius_banner']}px; "
             f"padding: {padding}; font-weight: 600; font-size: {size}px;")
@@ -213,8 +219,10 @@ class LightTableDelegate(QStyledItemDelegate):
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(ACCENT))
             size = TOKENS["note_dot_size"]
-            painter.drawEllipse(QRectF(rect.right() - size, rect.center().y() - size / 2, size, size))
-            rect.adjust(0, 0, -TOKENS["space_16"], 0)
+            displayed = painter.fontMetrics().elidedText(text, Qt.ElideRight, max(0, int(rect.width() - TOKENS["space_16"])))
+            dot_x = rect.left() + painter.fontMetrics().horizontalAdvance(displayed) + TOKENS["space_8"]
+            painter.drawEllipse(QRectF(dot_x, rect.center().y() - size / 2, size, size))
+            rect.setRight(dot_x - TOKENS["space_8"])
         tone = None
         if table.objectName() == "deviceTable":
             if index.column() == Col.EXPAND:
