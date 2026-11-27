@@ -2,13 +2,13 @@
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QFrame, QHBoxLayout, QLabel, QPushButton,
-    QSizePolicy, QVBoxLayout,
+    QSizePolicy, QVBoxLayout, QHeaderView,
 )
 
 from extras.device_identity import effective_type, manufacturer_label, type_label
 from extras.mac_random import is_randomized
 from ui.device_columns import DeviceColumn as Col
-from ui.theme import LightTable
+from ui.theme import LightTable, TOKENS
 
 
 class DeviceTable(LightTable):
@@ -31,24 +31,15 @@ class DeviceTable(LightTable):
                 return
         super().keyPressEvent(event)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if self.columnCount() != len(Col):
-            return
-        # Các cột co theo viewport để chevron luôn nằm trong cửa sổ.
-        fixed = {Col.TRUSTED: 72, Col.EXPAND: 40}
-        weights = {Col.NAME: 1.4, Col.TYPE: 1.15, Col.MANUFACTURER: 1.1,
-                   Col.STATUS: 1.6, Col.LAST_SEEN: 1.05, Col.NOTE: .7}
-        available = max(0, self.viewport().width() - sum(fixed.values()))
-        total = sum(weights.values())
-        used = 0
-        for column, weight in weights.items():
-            width = int(available * weight / total)
+    def configure_columns(self):
+        header = self.horizontalHeader()
+        header.setMinimumSectionSize(TOKENS["expander_width"])
+        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(Col.NAME, QHeaderView.Stretch)
+        for column, width in ((Col.TRUSTED, TOKENS["trust_width"]), (Col.EXPAND, TOKENS["expander_width"]),
+                              (Col.MANUFACTURER, TOKENS["manufacturer_width"]), (Col.NOTE, TOKENS["note_width"])):
+            header.setSectionResizeMode(column, QHeaderView.Fixed)
             self.setColumnWidth(column, width)
-            used += width
-        for column, width in fixed.items():
-            self.setColumnWidth(column, width)
-        self.setColumnWidth(Col.NAME, self.columnWidth(Col.NAME) + available - used)
 
 
 def detail_fields(device):

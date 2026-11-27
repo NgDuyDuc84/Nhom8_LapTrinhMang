@@ -3,7 +3,7 @@
 from string import Template
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QTableWidget, QTabWidget
 from ui.device_columns import DeviceColumn as Col
 
@@ -37,7 +37,10 @@ TOKENS = {
     "font_app_points": 10,
     "window_width": 1024, "window_height": 672,
     "window_min_width": 1000, "window_min_height": 640, "header_height": 64,
-    "logo_gap": 32,
+    "logo_gap": 32, "device_row_height": 56, "device_header_height": 44,
+    "cell_padding": 16, "stat_height": 72, "overview_max_height": 148,
+    "overview_min_height": 92, "overview_height_base": 640,
+    "device_table_min_height": 160, "manufacturer_width": 140, "note_width": 100, "trust_width": 72, "expander_width": 40,
     "radius_card": 10, "radius_banner": 8, "radius_control": 7, "radius_small": 4,
     **{f"space_{n}": n for n in (0, 1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 32)},
 }
@@ -53,10 +56,10 @@ QLabel { background: transparent; }
 QLabel#brand { font-size: ${font_brand}px; font-weight: 700; padding: 4px 16px 4px 8px; }
 QLabel#pageTitle { font-size: ${font_title}px; font-weight: 700; }
 QLabel#subtitle { color: ${secondary}; }
-QLabel#connection { background: ${surface}; color: ${value}; padding: 12px 16px;
-    border: 1px solid ${border}; border-radius: ${radius_card}px; }
-QLabel#environment { background: ${warning_background}; color: ${warning_text}; padding: 10px 16px;
+QLabel#connection { color: ${value}; font-size: ${font_caption}px; padding: 0; border: none; }
+QLabel#environment { background: ${warning_background}; color: ${warning_text}; padding: ${space_4}px ${space_8}px;
     border: 1px solid ${warning_border}; border-radius: ${radius_banner}px; }
+QLabel#scanProgress { color: ${secondary}; font-size: ${font_caption}px; }
 QFrame#statCard { background: ${surface}; border: 1px solid ${border}; border-radius: ${radius_card}px; }
 QLabel#statValue { font-size: ${font_stat}px; font-weight: 700; color: ${text}; }
 QLabel#statCaption { color: ${secondary}; font-size: ${font_caption}px; }
@@ -148,10 +151,12 @@ def apply_light_theme(app: QApplication) -> None:
     app.setProperty("netguardLightTheme", True)
 
 
-def badge_stylesheet(tone: str, *, large: bool = False) -> str:
+def badge_stylesheet(tone: str, *, large: bool = False, compact: bool = False) -> str:
     background, foreground = BADGES[tone]
+    padding = "3px 8px" if compact else "8px 12px"
+    size = TOKENS["font_caption"] if compact else TOKENS["font_badge_large"] if large else TOKENS["font_base"]
     return (f"background: {background}; color: {foreground}; border-radius: {TOKENS['radius_banner']}px; "
-            f"padding: 8px 12px; font-weight: 600; font-size: {TOKENS['font_badge_large'] if large else TOKENS['font_base']}px;")
+            f"padding: {padding}; font-weight: 600; font-size: {size}px;")
 
 
 class LightTable(QTableWidget):
@@ -195,7 +200,8 @@ class LightTableDelegate(QStyledItemDelegate):
         painter.fillRect(option.rect, QColor(background))
         painter.setPen(QPen(QColor(TOKENS["divider"]), 1))
         painter.drawLine(option.rect.bottomLeft(), option.rect.bottomRight())
-        rect = QRectF(option.rect).adjusted(12, 0, -10, -1)
+        pad = TOKENS["cell_padding"]
+        rect = QRectF(option.rect).adjusted(pad, 0, -pad, -1)
         text = str(index.data(Qt.DisplayRole) or "")
         tone = None
         if table.objectName() == "deviceTable":
@@ -254,8 +260,12 @@ class LightTableDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option, index):
         hint = super().sizeHint(option, index)
-        padding = 28 if index.column() == Col.STATUS else 24
-        return QSize(hint.width() + padding, max(46, hint.height()))
+        font = QFont(option.font)
+        if self.parent().objectName() == "deviceTable" and index.column() in (Col.STATUS, Col.TYPE):
+            font.setWeight(QFont.DemiBold)
+        width = QFontMetrics(font).horizontalAdvance(str(index.data(Qt.DisplayRole) or ""))
+        width += 2 * TOKENS["cell_padding"] + 18
+        return QSize(max(hint.width(), width), max(TOKENS["device_row_height"], hint.height()))
 
     def editorEvent(self, event, model, option, index):
         if self.parent().objectName() == "deviceTable" and index.column() == Col.TRUSTED:
