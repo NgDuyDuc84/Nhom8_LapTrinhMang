@@ -4,7 +4,7 @@ from string import Template
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
-from PySide6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QTableWidget
+from PySide6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QTableWidget, QTabWidget
 from ui.device_columns import DeviceColumn as Col
 
 BACKGROUND = "#F4F6FA"
@@ -35,7 +35,11 @@ TOKENS = {
     "font_title": 22, "font_stat": 24, "font_caption": 12, "font_header": 11,
     "font_diagnosis": 14, "font_badge_large": 16, "font_expander": 20,
     "font_app_points": 10,
+    "window_width": 1024, "window_height": 672,
+    "window_min_width": 1000, "window_min_height": 640, "header_height": 64,
+    "logo_gap": 32,
     "radius_card": 10, "radius_banner": 8, "radius_control": 7, "radius_small": 4,
+    **{f"space_{n}": n for n in (0, 1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 32)},
 }
 CHART_COLORS = {"router": ACCENT, "isp": BADGES["warning"][1], "external": BADGES["success"][1]}
 
@@ -68,9 +72,9 @@ QPushButton[primary="true"] { background: ${accent}; color: ${surface}; border-c
 QPushButton[primary="true"]:hover { background: ${accent_hover}; border-color: ${accent_hover}; }
 QPushButton[primary="true"]:pressed { background: ${accent_pressed}; }
 QTabWidget::pane { border: none; background: transparent; }
-QTabBar { background: transparent; }
+QTabBar { background: ${surface}; }
 QTabBar::tab { background: transparent; color: ${secondary}; border: none;
-    border-bottom: 2px solid transparent; padding: 10px 20px; margin-right: 8px; font-weight: 600; }
+    border-bottom: 2px solid transparent; padding: 0 ${space_20}px; min-height: 62px; margin-right: 0; font-weight: 600; }
 QTabBar::tab:selected { color: ${accent}; border-bottom: 2px solid ${accent}; }
 QTabBar::tab:hover:!selected { color: ${text}; background: ${hover}; }
 QTableWidget, QListWidget, QTextEdit { background: ${surface}; alternate-background-color: ${alternate};
@@ -262,3 +266,27 @@ class LightTableDelegate(QStyledItemDelegate):
                 return model.setData(index, Qt.Unchecked.value if checked else Qt.Checked.value, Qt.CheckStateRole)
             return False
         return super().editorEvent(event, model, option, index)
+
+
+class HeaderTabs(QTabWidget):
+    """Logo và tab dùng chung một dải; giữ nguyên API của QTabWidget."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setDocumentMode(True)
+        self.tabBar().setExpanding(False)
+        self.tabBar().setUsesScrollButtons(False)
+        self.tabBar().setElideMode(Qt.ElideNone)
+        self.tabBar().setFixedHeight(TOKENS["header_height"])
+
+    def paintEvent(self, event):
+        # Fusion đặt corner theo sizeHint nội bộ; ghim logo vào đúng dải header.
+        corner = self.cornerWidget(Qt.TopLeftCorner)
+        if corner is not None and corner.y() != 0:
+            corner.move(corner.x(), 0)
+        painter = QPainter(self)
+        painter.fillRect(0, 0, self.width(), TOKENS["header_height"], QColor(TOKENS["surface"]))
+        painter.setPen(QColor(BORDER))
+        painter.drawLine(0, TOKENS["header_height"] - 1, self.width(), TOKENS["header_height"] - 1)
+        painter.end()
+        super().paintEvent(event)

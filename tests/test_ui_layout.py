@@ -62,8 +62,8 @@ def test_capture_layout_when_requested(layout_ui):
     if not step:
         pytest.skip("Set NETGUARD_SCREENSHOT_STEP to capture the running Qt window")
     app, _, ui = layout_ui
-    output = Path(__file__).resolve().parents[1] / "screenshots"
-    output.mkdir(exist_ok=True)
+    output = Path(__file__).resolve().parents[1] / "screenshots" / "compact"
+    output.mkdir(parents=True, exist_ok=True)
     ui.show()
     for width, height in ((1280, 720), (1000, 640)):
         ui.resize(width, height)
@@ -90,7 +90,10 @@ def test_small_window_keeps_footer_and_five_rows(layout_ui):
     assert table.viewport().height() >= 5 * table.rowHeight(0)
     assert ui.device_footer.geometry().bottom() <= ui.devices_tab.height()
     assert ui.device_next.isVisible()
-    assert ui.tabs.mapTo(ui, QPoint(0, 0)).y() == ui.toolbar.geometry().bottom() + 1
+    assert ui.tabs.mapTo(ui, QPoint(0, 0)).y() == 0
+    logo = ui.tabs.cornerWidget(Qt.TopLeftCorner)
+    assert logo.geometry().center().y() == ui.tabs.tabBar().geometry().center().y()
+    assert ui.tabs.tabBar().elideMode() == Qt.ElideNone
 
 
 def test_expander_mouse_keyboard_and_copy_feedback(layout_ui):
@@ -135,6 +138,7 @@ def test_details_refresh_preserves_identity_selection_scroll_and_updates_values(
     app.processEvents()
     mac = list(ui._device_rows)[2]
     ui._toggle_device_details(mac)
+    app.processEvents()
     details = ui._device_detail_widget
     item = ui.device_table.item(ui._device_rows[mac], Col.NAME)
     ui.device_table.setCurrentItem(item)
@@ -231,3 +235,22 @@ def test_long_detail_value_has_enough_height_to_wrap(layout_ui):
     app.processEvents()
     value, _ = ui._device_detail_widget._rows["Nhà sản xuất"]
     assert value.height() >= value.heightForWidth(value.width())
+
+
+def test_compact_default_size_and_device_actions_follow_tab_and_selection(layout_ui):
+    app, _, ui = layout_ui
+    assert (ui.width(), ui.height()) == (1024, 672)
+    ui.show()
+    app.processEvents()
+    assert not ui.trust_action.isEnabled() and not ui.rename_action.isEnabled()
+    ui.device_table.selectRow(0)
+    assert ui.trust_action.isEnabled() and ui.rename_action.isEnabled()
+    ui.device_table.selectAll()
+    assert not ui.trust_action.isEnabled() and not ui.rename_action.isEnabled()
+    for index in (1, 2, 3):
+        ui.tabs.setCurrentIndex(index)
+        app.processEvents()
+        assert not ui.refresh_action.isVisible()
+        assert not ui.trust_all_action.isVisible()
+        assert not ui.rename_action.isVisible()
+    assert not hasattr(ui, "report_action")

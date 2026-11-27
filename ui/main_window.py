@@ -42,7 +42,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QTableWidgetItem,
-    QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -50,7 +49,7 @@ from PySide6.QtWidgets import (
 
 from ui.device_columns import DeviceColumn as Col
 from ui.device_details import DeviceTable, DeviceDetailsWidget
-from ui.theme import ATTENTION_ROLE, BADGES, CHART_COLORS, TOKENS, LightTable, apply_light_theme, badge_stylesheet
+from ui.theme import ATTENTION_ROLE, BADGES, CHART_COLORS, TOKENS, HeaderTabs, LightTable, apply_light_theme, badge_stylesheet
 
 try:
     from pyqtgraph import PlotWidget
@@ -159,43 +158,34 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("NetGuard Full - Giám sát mạng LAN" if network_mode.PACKET_CAPTURE else
                             "NetGuard - Giám sát mạng LAN")
         self.setWindowIcon(QIcon(str(Path(__file__).resolve().parent.parent / "assets" / "netguard.svg")))
-        self.setMinimumSize(1000, 640)
-        self.resize(1280, 840)
+        self.setMinimumSize(TOKENS["window_min_width"], TOKENS["window_min_height"])
+        self.resize(TOKENS["window_width"], TOKENS["window_height"])
 
-        self.toolbar = self.addToolBar("NetGuard")
-        self.toolbar.setMovable(False)
         brand = QLabel("NetGuard")
         brand.setObjectName("brand")
-        self.toolbar.addWidget(brand)
-        toolbar_spacer = QWidget()
-        toolbar_spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.toolbar.addWidget(toolbar_spacer)
+        logo = QWidget()
+        logo.setFixedHeight(TOKENS["header_height"])
+        logo_layout = QHBoxLayout(logo)
+        logo_layout.setContentsMargins(TOKENS["space_16"], 0, TOKENS["logo_gap"], 0)
+        logo_layout.addWidget(brand)
 
         self.refresh_action = QPushButton("Làm mới mạng")
         self.refresh_action.setToolTip("Đọc lại kết nối và đo mới. Với mạng lớn, quét phần kế tiếp; xem tiến độ phủ subnet bên dưới.")
+        self.refresh_action.setProperty("primary", True)
         self.refresh_action.clicked.connect(self.request_network_refresh)
-        self.toolbar.addWidget(self.refresh_action)
 
         self.trust_action = QPushButton("Tin cậy")
         self.trust_action.clicked.connect(self.toggle_selected_trust)
-        self.toolbar.addWidget(self.trust_action)
 
         self.trust_all_action = QPushButton("Tin cậy tất cả")
         self.trust_all_action.clicked.connect(self.trust_all_devices)
-        self.toolbar.addWidget(self.trust_all_action)
 
         self.rename_action = QPushButton("Chi tiết / Sửa tên")
         self.rename_action.clicked.connect(self.rename_selected_device)
-        self.toolbar.addWidget(self.rename_action)
-
-        self.report_action = QPushButton("Xuất báo cáo")
-        self.report_action.setProperty("primary", True)
-        self.report_action.clicked.connect(self.export_report)
-        self.toolbar.addWidget(self.report_action)
 
         central = QWidget()
         main_layout = QVBoxLayout(central)
-        main_layout.setContentsMargins(16, 0, 16, 10)
+        main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(12)
         self.network_overview = QWidget()
         self.network_overview.setObjectName("networkOverview")
@@ -265,7 +255,8 @@ class MainWindow(QMainWindow):
             card.setGraphicsEffect(shadow)
             statistics.addWidget(card)
         overview_layout.addLayout(statistics)
-        self.tabs = QTabWidget()
+        self.tabs = HeaderTabs()
+        self.tabs.setCornerWidget(logo, Qt.TopLeftCorner)
         main_layout.addWidget(self.tabs)
         self.setCentralWidget(central)
 
@@ -357,7 +348,7 @@ class MainWindow(QMainWindow):
 
     def _init_devices_tab(self) -> None:
         layout = QVBoxLayout(self.devices_tab)
-        layout.setContentsMargins(0, 12, 0, 0)
+        layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
         layout.setSpacing(6)
         self.overview_scroll = QScrollArea()
         self.overview_scroll.setObjectName("overviewScroll")
@@ -371,7 +362,10 @@ class MainWindow(QMainWindow):
         hint = QLabel("Loại có chữ “gợi ý” chưa được xác nhận. Chọn thiết bị để xem Chi tiết / Sửa tên.")
         hint.setObjectName("subtitle")
         hint.setWordWrap(True)
-        options.addWidget(hint, 1)
+        layout.addWidget(hint)
+        for button in (self.refresh_action, self.trust_action, self.trust_all_action, self.rename_action):
+            options.addWidget(button)
+        options.addStretch()
         tools = QPushButton("Công cụ")
         menu = QMenu(tools)
         for title, handler in (("Hoàn tất thiết lập / Bật cảnh báo", self.finish_setup),
@@ -400,6 +394,8 @@ class MainWindow(QMainWindow):
         self.device_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.device_table.cellChanged.connect(self._handle_device_cell_edit)
         self.device_table.itemChanged.connect(self._handle_device_item_changed)
+        self.device_table.itemSelectionChanged.connect(self._update_device_selection_actions)
+        self._update_device_selection_actions()
         self.device_table.details_requested.connect(self._toggle_device_details)
         self.device_table.verticalHeader().setDefaultSectionSize(32)
         self.device_table.horizontalHeader().setMinimumHeight(32)
@@ -419,6 +415,13 @@ class MainWindow(QMainWindow):
         self.device_footer.setLayout(pages)
         pages.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.device_footer)
+
+    def _update_device_selection_actions(self) -> None:
+        rows = {index.row() for index in self.device_table.selectedIndexes()
+                if self._row_to_device(index.row()) is not None}
+        enabled = len(rows) == 1
+        self.trust_action.setEnabled(enabled)
+        self.rename_action.setEnabled(enabled)
 
     def change_device_page(self, direction):
         if self.device_table.state() == QAbstractItemView.EditingState:
@@ -514,7 +517,7 @@ class MainWindow(QMainWindow):
 
     def _init_alerts_tab(self) -> None:
         layout = QVBoxLayout(self.alerts_tab)
-        layout.setContentsMargins(0, 12, 0, 0)
+        layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
         self.alert_scope_label = QLabel()
         self.alert_scope_label.setTextFormat(Qt.PlainText)
         self.alert_scope_label.setWordWrap(True)
@@ -551,7 +554,7 @@ class MainWindow(QMainWindow):
         outer.addWidget(self._create_vpn_strip())
         outer.addWidget(scroll, 1)
         layout = QVBoxLayout(contents)
-        layout.setContentsMargins(0, 12, 0, 0)
+        layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
         layout.setSpacing(12)
         top = QHBoxLayout()
         self.verdict_label = QLabel("Đang chờ dữ liệu...")
@@ -601,7 +604,7 @@ class MainWindow(QMainWindow):
 
     def _init_report_tab(self) -> None:
         layout = QVBoxLayout(self.report_tab)
-        layout.setContentsMargins(0, 12, 0, 0)
+        layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
         layout.setSpacing(16)
         layout.addWidget(self._create_vpn_strip())
         form = QFormLayout()
@@ -714,6 +717,7 @@ class MainWindow(QMainWindow):
         finally:
             self._refreshing = False
             self.device_table.setUpdatesEnabled(True)
+            self._update_device_selection_actions()
 
     def refresh_alerts(self) -> None:
         context = self.backend.get_alert_context()

@@ -86,7 +86,9 @@ class DeviceDetailsWidget(QFrame):
         fields = detail_fields(device)
         if [key for key, _ in fields] != [key for key, _ in self._fields]:
             while self._layout.count():
-                self._layout.takeAt(0).widget().deleteLater()
+                previous = self._layout.takeAt(0).widget()
+                previous.hide()
+                previous.deleteLater()
             self._rows.clear()
             for index, (key, _) in enumerate(fields):
                 row = QFrame()
@@ -115,12 +117,14 @@ class DeviceDetailsWidget(QFrame):
                 line.addWidget(value, 1)
                 line.addWidget(button)
                 self._layout.addWidget(row)
+                row.show()
                 self._rows[key] = (value, button)
         for key, text in fields:
             value, _ = self._rows[key]
             value.setText(text)
             value.setToolTip(text)
         self._fields = fields
+        self._layout.activate()
 
     @staticmethod
     def _copy(value, button, timer):
