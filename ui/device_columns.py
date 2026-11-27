@@ -6,9 +6,7 @@ from enum import IntEnum
 class DeviceColumn(IntEnum):
     NAME = 0
     TYPE = 1
-    MANUFACTURER = 2
-    STATUS = 3
+    STATUS = 2
+    LAST_SEEN = 3
     TRUSTED = 4
-    LAST_SEEN = 5
-    NOTE = 6
-    EXPAND = 7
+    EXPAND = 5

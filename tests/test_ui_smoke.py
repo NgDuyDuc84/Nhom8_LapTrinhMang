@@ -88,7 +88,7 @@ def test_real_scan_updates_ui_and_marks_cached_devices_unverified(real_ui):
     window._toggle_device_details(iface.mac)
     assert dict(window._device_detail_widget._fields)['Địa chỉ IP'] == iface.ip
     assert window.device_table.item(row, Col.STATUS).text() == 'Online'
-    assert 'MAC riêng tư' in window.device_table.item(row, Col.MANUFACTURER).text()
+    assert 'Nhà sản xuất' not in dict(window._device_detail_widget._fields)
     backend._emit_connection(None)
     assert window.device_table.item(row, Col.STATUS).text() == 'Chưa xác minh (mất LAN)'
 

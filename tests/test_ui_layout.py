@@ -6,10 +6,10 @@ from dataclasses import replace
 from unittest.mock import Mock
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QCheckBox
+from PySide6.QtWidgets import QCheckBox, QPushButton, QDialog
 from ui.device_columns import DeviceColumn as Col
 from ui.device_details import detail_fields
-from ui.theme import TOKENS
+from ui.theme import TOKENS, NOTE_ROLE
 from PySide6.QtWidgets import QApplication
 from backend import Backend
 from core.interfaces import NetInterface
@@ -30,6 +30,7 @@ def layout_ui():
                                        hostname=f"desktop-{i+1}", device_type="computer"))
         repository.save_identity(Device(f"192.168.1.{20+i}", f"00:11:22:33:44:{i+96:02x}",
                                         hostname=f"desktop-{i+1}", device_type="computer"))
+    repository.set_name_note("00:11:22:33:44:60", "Thiết bị 1", "Máy tính làm việc\nDành cho nhóm phát triển NetGuard.")
     ui = MainWindow(backend, warnings=["Đang bật VPN (WARP): kết quả ping/traceroute có thể sai. Hãy kiểm tra kết nối."])
     ui.on_network_refresh_changed({"running": False, "message": "Đã làm mới mạng: 8 thiết bị đã biết.", "errors": []})
     ui.scan_progress_label.setText("Dải 192.168.1.0/24: đã kiểm tra 254/254 địa chỉ trong vòng quét (100%).")
@@ -169,7 +170,7 @@ def test_details_refresh_preserves_identity_selection_scroll_and_updates_values(
 
 def test_details_omit_unavailable_fields_and_values_have_contrast():
     fields = dict(detail_fields(Device("", "02:11:22:33:44:55", vendor="Unknown", first_seen=None, last_seen=None)))
-    assert fields == {"Địa chỉ MAC (Physical address)": "02:11:22:33:44:55"}
+    assert fields == {"Địa chỉ MAC (Physical address)": "02:11:22:33:44:55", "Ghi chú": "Chưa có ghi chú"}
     def luminance(color):
         rgb = [int(color[i:i+2], 16) / 255 for i in (1, 3, 5)]
         linear = [v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4 for v in rgb]
@@ -220,7 +221,7 @@ def test_expansion_rebuilds_fields_without_losing_mac_or_footer(layout_ui):
     ui.refresh_devices()
     app.processEvents()
     assert ui._detail_row() == ui._device_rows[device.mac] + 1
-    assert dict(ui._device_detail_widget._fields)["Tên máy"] == "desktop-updated"
+    assert dict(ui._device_detail_widget._fields)["Tên máy / dịch vụ"] == "desktop-updated"
     assert ui.device_footer.geometry().bottom() <= ui.devices_tab.height()
 
 
@@ -255,3 +256,54 @@ def test_compact_default_size_and_device_actions_follow_tab_and_selection(layout
         assert not ui.trust_all_action.isVisible()
         assert not ui.rename_action.isVisible()
     assert not hasattr(ui, "report_action")
+
+
+def test_details_have_only_two_copy_buttons_and_notes_use_existing_dialog(layout_ui, monkeypatch):
+    from ui.main_window import DeviceDialog
+    app, _, ui = layout_ui
+    ui.resize(1280, 720)
+    ui.show()
+    app.processEvents()
+    mac = next(iter(ui._device_rows))
+    ui._toggle_device_details(mac)
+    app.processEvents()
+    table = ui.device_table
+    assert [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())] == [
+        "THIẾT BỊ", "LOẠI THIẾT BỊ", "TRẠNG THÁI", "THẤY GẦN NHẤT", "TIN CẬY", ""]
+    details = ui._device_detail_widget
+    assert len([b for b in details.findChildren(QPushButton) if b.text() == "Sao chép"]) == 2
+    fields = dict(details._fields)
+    assert "Loại thiết bị" not in fields and "Thấy gần nhất" not in fields
+    assert list(fields)[-1] == "Ghi chú"
+    assert table.item(ui._device_rows[mac], Col.NAME).data(NOTE_ROLE)
+    assert "Có ghi chú" in table.item(ui._device_rows[mac], Col.NAME).toolTip()
+    dialog = DeviceDialog(ui._device_cache[mac], ui)
+    note = "Ghi chú đã sửa\nDòng thứ hai"
+    dialog.note_edit.setPlainText(note)
+    monkeypatch.setattr(dialog, "exec", lambda: QDialog.Accepted)
+    monkeypatch.setattr("ui.main_window.DeviceDialog", Mock(return_value=dialog))
+    next(b for b in details.findChildren(QPushButton) if b.text() == "Sửa ghi chú").click()
+    ui.refresh_devices()
+    assert repository.get_device(mac).note == note
+    assert ui._device_detail_widget._rows["Ghi chú"][0].toPlainText() == note
+
+
+def test_opening_scrolls_parent_into_view_and_long_notes_scroll_independently(layout_ui):
+    app, backend, ui = layout_ui
+    ui.resize(1000, 640)
+    ui.show()
+    app.processEvents()
+    device = list(ui._device_cache.values())[-1]
+    backend.list_devices = Mock(return_value=[replace(d, note="Ghi chú dài\n" * 100)
+                                               if d.mac == device.mac else d for d in ui._device_cache.values()])
+    ui.refresh_devices()
+    ui._toggle_device_details(device.mac)
+    app.processEvents()
+    table = ui.device_table
+    row = ui._device_rows[device.mac]
+    assert table.rowViewportPosition(row) >= 0
+    assert table.rowViewportPosition(row) + table.rowHeight(row) <= table.viewport().height()
+    note = ui._device_detail_widget._rows["Ghi chú"][0]
+    assert note.height() <= 140
+    assert note.verticalScrollBar().maximum() > 0
+    assert table.horizontalScrollBar().maximum() == 0

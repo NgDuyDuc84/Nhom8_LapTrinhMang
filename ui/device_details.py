@@ -1,11 +1,11 @@
 """Bảng và vùng chi tiết thiết bị; chỉ xử lý trình bày và tương tác UI."""
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal, QRect
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QFrame, QHBoxLayout, QLabel, QPushButton,
-    QSizePolicy, QVBoxLayout, QHeaderView,
+    QSizePolicy, QVBoxLayout, QHeaderView, QPlainTextEdit,
 )
 
-from extras.device_identity import effective_type, manufacturer_label, type_label
+from extras.device_identity import device_title, manufacturer_label
 from extras.mac_random import is_randomized
 from ui.device_columns import DeviceColumn as Col
 from ui.theme import LightTable, TOKENS
@@ -37,7 +37,7 @@ class DeviceTable(LightTable):
         header.setSectionResizeMode(QHeaderView.ResizeToContents)
         header.setSectionResizeMode(Col.NAME, QHeaderView.Stretch)
         for column, width in ((Col.TRUSTED, TOKENS["trust_width"]), (Col.EXPAND, TOKENS["expander_width"]),
-                              (Col.MANUFACTURER, TOKENS["manufacturer_width"]), (Col.NOTE, TOKENS["note_width"])):
+                              ):
             header.setSectionResizeMode(column, QHeaderView.Fixed)
             self.setColumnWidth(column, width)
 
@@ -51,17 +51,22 @@ def detail_fields(device):
         fields.append(("Địa chỉ MAC (Physical address)", device.mac))
     if device.manufacturer or (device.vendor and device.vendor != "Unknown" and not is_randomized(device.mac)):
         fields.append(("Nhà sản xuất", manufacturer_label(device)))
-    if device.hostname or device.discovered_name:
-        fields.append(("Tên máy", device.hostname or device.discovered_name))
-    if effective_type(device) != "unknown":
-        fields.append(("Loại thiết bị", type_label(device)))
-    for label, stamp in (("Thấy lần đầu", device.first_seen), ("Thấy gần nhất", device.last_seen)):
-        if stamp:
-            fields.append((label, stamp.strftime("%d/%m/%Y %H:%M:%S")))
+    identity = device.hostname or device.discovered_name
+    parts = [identity] if identity and identity != device_title(device) else []
+    if device.services:
+        parts.append(", ".join(device.services))
+    if parts:
+        fields.append(("Tên máy / dịch vụ", " · ".join(parts)))
+    if device.first_seen:
+        fields.append(("Thấy lần đầu", device.first_seen.strftime("%d/%m/%Y %H:%M:%S")))
+    fields.append(("Ghi chú", device.note or "Chưa có ghi chú"))
     return fields
 
 
 class DeviceDetailsWidget(QFrame):
+    edit_note_requested = Signal()
+    height_changed = Signal()
+
     def __init__(self, device, parent=None):
         super().__init__(parent)
         self.setObjectName("deviceDetails")
@@ -89,33 +94,85 @@ class DeviceDetailsWidget(QFrame):
                 line.setSpacing(16)
                 caption = QLabel(key)
                 caption.setObjectName("detailCaption")
-                caption.setMinimumWidth(235)
-                value = QLabel()
-                value.setObjectName("detailValue")
-                value.setTextFormat(Qt.PlainText)
-                value.setTextInteractionFlags(Qt.TextSelectableByMouse)
-                value.setWordWrap(True)
-                value.setMinimumWidth(0)
-                value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-                button = QPushButton("Sao chép")
-                button.setObjectName("detailCopy")
-                button.setAccessibleName(f"Sao chép {key}")
-                timer = QTimer(button)
-                timer.setSingleShot(True)
-                timer.timeout.connect(lambda b=button: b.setText("Sao chép"))
-                button.clicked.connect(lambda checked=False, v=value, b=button, t=timer: self._copy(v, b, t))
-                line.addWidget(caption)
-                line.addWidget(value, 1)
-                line.addWidget(button)
+                button = None
+                if key == "Ghi chú":
+                    # Nội dung chiếm toàn hàng, có cuộn riêng và dùng lại hộp thoại lưu hiện có.
+                    note_layout = QVBoxLayout()
+                    note_header = QHBoxLayout()
+                    edit = QPushButton("Sửa ghi chú")
+                    edit.setObjectName("detailCopy")
+                    edit.clicked.connect(self.edit_note_requested.emit)
+                    note_header.addWidget(caption)
+                    note_header.addStretch()
+                    note_header.addWidget(edit)
+                    note_layout.addLayout(note_header)
+                    value = QPlainTextEdit()
+                    value.setObjectName("detailNote")
+                    value.setReadOnly(True)
+                    value.setLineWrapMode(QPlainTextEdit.WidgetWidth)
+                    value.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                    value.setMaximumHeight(TOKENS["note_max_height"])
+                    value.setMinimumHeight(TOKENS["note_min_height"])
+                    note_layout.addWidget(value)
+                    line.addLayout(note_layout)
+                else:
+                    caption.setMinimumWidth(TOKENS["detail_caption_width"])
+                    value = QLabel()
+                    value.setObjectName("detailValue")
+                    value.setTextFormat(Qt.PlainText)
+                    value.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                    value.setWordWrap(True)
+                    value.setMinimumWidth(0)
+                    value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                    line.addWidget(caption)
+                    line.addWidget(value, 1)
+                    if key in ("Địa chỉ IP", "Địa chỉ MAC (Physical address)"):
+                        button = QPushButton("Sao chép")
+                        button.setObjectName("detailCopy")
+                        button.setAccessibleName(f"Sao chép {key}")
+                        timer = QTimer(button)
+                        timer.setSingleShot(True)
+                        timer.timeout.connect(lambda b=button: b.setText("Sao chép"))
+                        button.clicked.connect(lambda checked=False, v=value, b=button, t=timer: self._copy(v, b, t))
+                        line.addWidget(button)
                 self._layout.addWidget(row)
                 row.show()
                 self._rows[key] = (value, button)
         for key, text in fields:
             value, _ = self._rows[key]
-            value.setText(text)
+            if key == "Ghi chú":
+                if value.toPlainText() != text:
+                    position = value.verticalScrollBar().value()
+                    value.setPlainText(text)
+                    value.verticalScrollBar().setValue(position)
+                empty = not bool(device.note)
+                if value.property("empty") != empty:
+                    value.setProperty("empty", empty)
+                    value.style().unpolish(value)
+                    value.style().polish(value)
+            else:
+                value.setText(text)
             value.setToolTip(text)
         self._fields = fields
+        self._fit_note_height()
         self._layout.activate()
+
+    def _fit_note_height(self):
+        if "Ghi chú" not in self._rows:
+            return
+        value, _ = self._rows["Ghi chú"]
+        bounds = value.fontMetrics().boundingRect(
+            QRect(0, 0, max(1, value.viewport().width()), 100000), Qt.TextWordWrap, value.toPlainText())
+        height = min(TOKENS["note_max_height"], max(TOKENS["note_min_height"], bounds.height() + TOKENS["space_8"]))
+        if value.height() != height:
+            value.setFixedHeight(height)
+            self._layout.invalidate()
+            self._layout.activate()
+            self.height_changed.emit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_note_height()
 
     @staticmethod
     def _copy(value, button, timer):

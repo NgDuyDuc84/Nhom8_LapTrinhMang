@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -49,7 +50,7 @@ from PySide6.QtWidgets import (
 
 from ui.device_columns import DeviceColumn as Col
 from ui.device_details import DeviceTable, DeviceDetailsWidget
-from ui.theme import ATTENTION_ROLE, BADGES, CHART_COLORS, TOKENS, HeaderTabs, LightTable, apply_light_theme, badge_stylesheet
+from ui.theme import ATTENTION_ROLE, NOTE_ROLE, BADGES, CHART_COLORS, TOKENS, HeaderTabs, LightTable, apply_light_theme, badge_stylesheet
 
 try:
     from pyqtgraph import PlotWidget
@@ -75,7 +76,9 @@ class DeviceDialog(QDialog):
 
         self.name_edit = QLineEdit(device.name or "")
         self.name_edit.setPlaceholderText(device_title(device))
-        self.note_edit = QLineEdit(device.note or "")
+        self.note_edit = QPlainTextEdit()
+        self.note_edit.setPlainText(device.note or "")
+        self.note_edit.setFixedHeight(TOKENS["note_edit_height"])
         self.type_combo = QComboBox()
         self.type_combo.addItem("Tự nhận diện", "")
         for kind, label in DEVICE_TYPES.items():
@@ -122,7 +125,7 @@ class DeviceDialog(QDialog):
         layout.addLayout(buttons)
 
     def values(self):
-        return self.name_edit.text(), self.note_edit.text()
+        return self.name_edit.text(), self.note_edit.toPlainText()
 
     def type_override(self) -> str:
         return self.type_combo.currentData()
@@ -380,8 +383,7 @@ class MainWindow(QMainWindow):
         self.device_table.setObjectName("deviceTable")
         self.device_table.setColumnCount(len(Col))
         self.device_table.setHorizontalHeaderLabels([
-            "THIẾT BỊ", "LOẠI THIẾT BỊ", "NHÀ SẢN XUẤT", "TRẠNG THÁI", "TIN CẬY",
-            "THẤY GẦN NHẤT", "GHI CHÚ", "",
+            "THIẾT BỊ", "LOẠI THIẾT BỊ", "TRẠNG THÁI", "THẤY GẦN NHẤT", "TIN CẬY", "",
         ])
         self.device_table.setAlternatingRowColors(True)
         self.device_table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -460,6 +462,8 @@ class MainWindow(QMainWindow):
                 self.device_table.setItem(row, 0, placeholder)
                 self.device_table.setSpan(row, 0, 1, len(Col))
                 self._device_detail_widget = DeviceDetailsWidget(self._device_cache[mac])
+                self._device_detail_widget.height_changed.connect(self._resize_device_detail_row)
+                self._device_detail_widget.edit_note_requested.connect(lambda mac=mac: self._edit_device_note(mac))
                 self.device_table.setCellWidget(row, 0, self._device_detail_widget)
                 self._reindex_device_rows()
             else:
@@ -486,9 +490,40 @@ class MainWindow(QMainWindow):
             self._sync_device_details()
             table.setCurrentCell(self._device_rows[mac], Col.EXPAND)
             table.verticalScrollBar().setValue(scroll)
+            if self._expanded_device_mac:
+                self._scroll_to_device_details(mac)
+                QTimer.singleShot(0, lambda mac=mac: self._scroll_to_device_details(mac))
         finally:
             self._refreshing = False
             table.setUpdatesEnabled(True)
+
+    def _resize_device_detail_row(self) -> None:
+        row = self._detail_row()
+        if row >= 0:
+            self.device_table.setRowHeight(row, self._device_detail_widget.sizeHint().height() + TOKENS["space_2"])
+
+    def _edit_device_note(self, mac: str) -> None:
+        if mac in self._device_rows:
+            self.device_table.setCurrentCell(self._device_rows[mac], Col.NAME)
+            self.rename_selected_device()
+
+    def _scroll_to_device_details(self, mac: str) -> None:
+        if self._expanded_device_mac != mac or mac not in self._device_rows:
+            return
+        table = self.device_table
+        table.doItemsLayout()
+        row = self._device_rows[mac]
+        parent = table.item(row, Col.NAME)
+        combined = table.rowHeight(row) + table.rowHeight(row + 1)
+        if combined > table.viewport().height():
+            table.scrollToItem(parent, QAbstractItemView.PositionAtTop)
+        else:
+            top = table.rowViewportPosition(row)
+            bottom = top + combined
+            if top < 0:
+                table.verticalScrollBar().setValue(table.verticalScrollBar().value() + top)
+            elif bottom > table.viewport().height():
+                table.verticalScrollBar().setValue(table.verticalScrollBar().value() + bottom - table.viewport().height())
 
     def _create_vpn_strip(self) -> QLabel:
         strip = QLabel()
@@ -675,13 +710,13 @@ class MainWindow(QMainWindow):
                     row = self.device_table.rowCount()
                     self.device_table.insertRow(row)
                     self._device_rows[device.mac] = row
-                values = [device_title(device), type_label(device), manufacturer_label(device), status, "",
-                          device.last_seen.strftime("%d/%m %H:%M:%S"), device.note or ""]
+                values = [device_title(device), type_label(device), status,
+                          device.last_seen.strftime("%d/%m %H:%M:%S"), ""]
                 for column, value in enumerate(values):
                     item = self.device_table.item(row, column)
                     if item is None:
                         item = QTableWidgetItem()
-                        if column not in (Col.NAME, Col.NOTE, Col.TRUSTED):
+                        if column not in (Col.NAME, Col.TRUSTED):
                             item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                         if column == Col.TRUSTED:
                             item.setFlags((item.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsEditable)
@@ -689,10 +724,11 @@ class MainWindow(QMainWindow):
                     if item.text() != str(value):
                         item.setText(str(value))
                     item.setData(Qt.UserRole, device.mac)
-                    item.setToolTip(device.identity_evidence if column in (Col.TYPE, Col.MANUFACTURER) else str(value))
+                    item.setToolTip(device.identity_evidence if column == Col.TYPE else str(value))
                     if column == Col.NAME:
+                        item.setData(NOTE_ROLE, bool(device.note))
                         item.setData(ATTENTION_ROLE, "warning" if not device.trusted else None)
-                        item.setToolTip(f"{value}\nMAC: {device.mac}\nIP: {device.ip}")
+                        item.setToolTip(f"{value}\nMAC: {device.mac}\nIP: {device.ip}" + ("\nCó ghi chú" if device.note else ""))
                     if column == Col.TRUSTED:
                         state = Qt.Checked if device.trusted else Qt.Unchecked
                         if item.checkState() != state:
@@ -933,7 +969,7 @@ class MainWindow(QMainWindow):
     def _handle_device_cell_edit(self, row, col):
         if self._refreshing:
             return
-        if col not in (Col.NAME, Col.NOTE):
+        if col != Col.NAME:
             return
         if not self._can_edit_displayed():
             return
@@ -943,8 +979,8 @@ class MainWindow(QMainWindow):
         device = self._row_to_device(row)
         if device is None:
             return
-        name = self.device_table.item(row, Col.NAME).text().strip() if col == Col.NAME else device.name
-        note = self.device_table.item(row, Col.NOTE).text().strip() if self.device_table.item(row, Col.NOTE) else ""
+        name = self.device_table.item(row, Col.NAME).text().strip()
+        note = device.note
         try:
             self.backend.rename(device.mac, name, note)
         except Exception as exc:

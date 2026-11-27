@@ -38,6 +38,8 @@ TOKENS = {
     "window_width": 1024, "window_height": 672,
     "window_min_width": 1000, "window_min_height": 640, "header_height": 64,
     "logo_gap": 32, "device_row_height": 56, "device_header_height": 44,
+    "note_max_height": 140, "note_min_height": 32, "note_edit_height": 64,
+    "detail_caption_width": 235, "note_dot_size": 6,
     "cell_padding": 16, "stat_height": 72, "overview_max_height": 148,
     "overview_min_height": 92, "overview_height_base": 640,
     "device_table_min_height": 160, "manufacturer_width": 140, "note_width": 100, "trust_width": 72, "expander_width": 40,
@@ -47,6 +49,7 @@ TOKENS = {
 CHART_COLORS = {"router": ACCENT, "isp": BADGES["warning"][1], "external": BADGES["success"][1]}
 
 ATTENTION_ROLE = int(Qt.UserRole) + 10
+NOTE_ROLE = int(Qt.UserRole) + 11
 
 STYLESHEET = Template("""
 QWidget { color: ${text}; font-family: '${font_family}'; font-size: ${font_base}px; }
@@ -80,7 +83,7 @@ QTabBar::tab { background: transparent; color: ${secondary}; border: none;
     border-bottom: 2px solid transparent; padding: 0 ${space_20}px; min-height: 62px; margin-right: 0; font-weight: 600; }
 QTabBar::tab:selected { color: ${accent}; border-bottom: 2px solid ${accent}; }
 QTabBar::tab:hover:!selected { color: ${text}; background: ${hover}; }
-QTableWidget, QListWidget, QTextEdit { background: ${surface}; alternate-background-color: ${alternate};
+QTableWidget, QListWidget, QTextEdit, QPlainTextEdit { background: ${surface}; alternate-background-color: ${alternate};
     color: ${text}; border: 1px solid ${border}; border-radius: ${radius_card}px;
     selection-background-color: ${selection}; selection-color: ${text}; outline: none; }
 QTableWidget { gridline-color: ${divider}; }
@@ -119,6 +122,8 @@ QFrame#detailRow { background: ${surface}; border: none; border-top: 1px solid $
 QFrame#detailFirstRow { background: ${surface}; border: none; }
 QLabel#detailCaption { color: ${text}; }
 QLabel#detailValue { color: ${value}; }
+QPlainTextEdit#detailNote { color: ${value}; background: ${surface}; border: none; padding: 0; }
+QPlainTextEdit#detailNote[empty="true"] { color: ${secondary}; }
 QPushButton#detailCopy { min-width: 66px; padding: 4px 10px; }
 QPushButton#deviceExpander { background: transparent; border: none; border-radius: ${radius_control}px;
     color: ${secondary}; font-size: ${font_expander}px; padding: 0; min-height: 0; }
@@ -203,6 +208,13 @@ class LightTableDelegate(QStyledItemDelegate):
         pad = TOKENS["cell_padding"]
         rect = QRectF(option.rect).adjusted(pad, 0, -pad, -1)
         text = str(index.data(Qt.DisplayRole) or "")
+        if table.objectName() == "deviceTable" and index.column() == Col.NAME and index.data(NOTE_ROLE):
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(ACCENT))
+            size = TOKENS["note_dot_size"]
+            painter.drawEllipse(QRectF(rect.right() - size, rect.center().y() - size / 2, size, size))
+            rect.adjust(0, 0, -TOKENS["space_16"], 0)
         tone = None
         if table.objectName() == "deviceTable":
             if index.column() == Col.EXPAND:

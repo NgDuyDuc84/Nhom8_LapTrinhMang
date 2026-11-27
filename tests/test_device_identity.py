@@ -326,7 +326,12 @@ def test_device_table_uses_names_and_manual_confirmation_survives_refresh(monkey
         assert dict(window._device_detail_widget._fields)["Địa chỉ IP"] == device.ip
 
         # Sửa ghi chú không được biến tên tự phát hiện thành tên thủ công.
-        window.device_table.item(0, Col.NOTE).setText("Của gia đình")
+        note_dialog = DeviceDialog(repository.get_device(device.mac), window)
+        note_dialog.note_edit.setPlainText("Của gia đình\nGhi chú nhiều dòng")
+        monkeypatch.setattr(note_dialog, "exec", lambda: QDialog.Accepted)
+        monkeypatch.setattr("ui.main_window.DeviceDialog", Mock(return_value=note_dialog))
+        window._edit_device_note(device.mac)
+        assert repository.get_device(device.mac).note == "Của gia đình\nGhi chú nhiều dòng"
         assert repository.get_device(device.mac).name == ""
         dialog = DeviceDialog(repository.get_device(device.mac), window)
         dialog.name_edit.setText("Điện thoại Mẹ")
