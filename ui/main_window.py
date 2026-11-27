@@ -194,6 +194,11 @@ class MainWindow(QMainWindow):
         main_layout = QVBoxLayout(central)
         main_layout.setContentsMargins(24, 20, 24, 20)
         main_layout.setSpacing(12)
+        self.network_overview = QWidget()
+        self.network_overview.setObjectName("networkOverview")
+        overview_layout = QVBoxLayout(self.network_overview)
+        overview_layout.setContentsMargins(0, 0, 0, 0)
+        overview_layout.setSpacing(12)
         header = QHBoxLayout()
         title_group = QVBoxLayout()
         title_group.setSpacing(4)
@@ -205,28 +210,30 @@ class MainWindow(QMainWindow):
         title_group.addWidget(subtitle)
         header.addLayout(title_group)
         header.addStretch()
-        main_layout.addLayout(header)
+        overview_layout.addLayout(header)
         self.connection_label = QLabel()
         self.connection_label.setObjectName("connection")
         self.connection_label.setTextFormat(Qt.RichText)
         self.connection_label.setWordWrap(True)
-        main_layout.addWidget(self.connection_label)
+        overview_layout.addWidget(self.connection_label)
         self.refresh_status_label = QLabel()
         self.refresh_status_label.setTextFormat(Qt.PlainText)
         self.refresh_status_label.setWordWrap(True)
         self.refresh_status_label.hide()
-        main_layout.addWidget(self.refresh_status_label)
+        overview_layout.addWidget(self.refresh_status_label)
         self.scan_progress_label = QLabel()
         self.scan_progress_label.setTextFormat(Qt.PlainText)
         self.scan_progress_label.setWordWrap(True)
         self.scan_progress_label.hide()
-        main_layout.addWidget(self.scan_progress_label)
-        self.environment_label = QLabel("\n".join(warnings or []))
+        overview_layout.addWidget(self.scan_progress_label)
+        self._environment_warnings = list(warnings or [])
+        self._vpn_strips = []
+        self.environment_label = QLabel("\n".join(self._environment_warnings))
         self.environment_label.setObjectName("environment")
         self.environment_label.setTextFormat(Qt.PlainText)
         self.environment_label.setWordWrap(True)
         self.environment_label.setVisible(bool(warnings))
-        main_layout.addWidget(self.environment_label)
+        overview_layout.addWidget(self.environment_label)
         self._stat_values = {}
         statistics = QHBoxLayout()
         statistics.setSpacing(16)
@@ -254,7 +261,7 @@ class MainWindow(QMainWindow):
             shadow.setColor(QColor(15, 23, 42, 15))
             card.setGraphicsEffect(shadow)
             statistics.addWidget(card)
-        main_layout.addLayout(statistics)
+        overview_layout.addLayout(statistics)
         self.tabs = QTabWidget()
         main_layout.addWidget(self.tabs)
         self.setCentralWidget(central)
@@ -274,6 +281,7 @@ class MainWindow(QMainWindow):
         self._init_diagnosis_tab()
         self._init_report_tab()
 
+        self._set_environment_warnings(self._environment_warnings)
         self._connect_backend_signals()
         self.on_connection_changed(backend.get_connection_status())
         self._latest_diagnosis = backend.get_latest_diagnosis()
@@ -329,6 +337,9 @@ class MainWindow(QMainWindow):
         self.refresh_status_label.setStyleSheet(badge_stylesheet(tone))
         if not running and hasattr(self, "device_table"):
             self.refresh_devices()
+            if request_id:
+                from core.interfaces import get_warnings
+                self._set_environment_warnings(get_warnings())
         if began:
             self._latest_diagnosis = None
             self._measurements = {}
@@ -338,6 +349,7 @@ class MainWindow(QMainWindow):
     def _init_devices_tab(self) -> None:
         layout = QVBoxLayout(self.devices_tab)
         layout.setContentsMargins(0, 12, 0, 0)
+        layout.addWidget(self.network_overview)
         options = QHBoxLayout()
         hint = QLabel("Loại có chữ “gợi ý” chưa được xác nhận. Chọn thiết bị để xem Chi tiết / Sửa tên.")
         hint.setObjectName("subtitle")
@@ -397,6 +409,26 @@ class MainWindow(QMainWindow):
         for column in (Col.MAC, Col.IP):
             self.device_table.setColumnHidden(column, not visible)
 
+    def _create_vpn_strip(self) -> QLabel:
+        strip = QLabel()
+        strip.setObjectName("vpnStrip")
+        strip.setTextFormat(Qt.PlainText)
+        strip.setWordWrap(False)
+        strip.hide()
+        self._vpn_strips.append(strip)
+        return strip
+
+    def _set_environment_warnings(self, warnings: list[str]) -> None:
+        self._environment_warnings = list(warnings)
+        self.environment_label.setText("\n".join(warnings))
+        self.environment_label.setVisible(bool(warnings))
+        vpn = [warning for warning in warnings if "vpn" in warning.casefold()]
+        text = " ".join(" ".join(warning.split()).split(". ")[0] for warning in vpn)
+        for strip in self._vpn_strips:
+            strip.setText(text)
+            strip.setToolTip("\n".join(vpn))
+            strip.setVisible(bool(vpn))
+
     def _init_alerts_tab(self) -> None:
         layout = QVBoxLayout(self.alerts_tab)
         layout.setContentsMargins(0, 12, 0, 0)
@@ -433,7 +465,8 @@ class MainWindow(QMainWindow):
         scroll.setFrameShape(QFrame.NoFrame)
         contents = QWidget()
         scroll.setWidget(contents)
-        outer.addWidget(scroll)
+        outer.addWidget(self._create_vpn_strip())
+        outer.addWidget(scroll, 1)
         layout = QVBoxLayout(contents)
         layout.setContentsMargins(0, 12, 0, 0)
         layout.setSpacing(12)
@@ -462,16 +495,16 @@ class MainWindow(QMainWindow):
         layout.addWidget(history_caption)
 
         self.diagnosis_plot = PlotWidget()
-        self.diagnosis_plot.setFixedHeight(210)
+        self.diagnosis_plot.setMinimumHeight(210)
         if PlotWidget is not QWidget:
             self.diagnosis_plot.setBackground("#FFFFFF")
             for axis in ("left", "bottom"):
                 self.diagnosis_plot.getAxis(axis).setPen("#E3E8F0")
                 self.diagnosis_plot.getAxis(axis).setTextPen("#64748B")
-        layout.addWidget(self.diagnosis_plot)
+        layout.addWidget(self.diagnosis_plot, 2)
         self.loss_plot = PlotWidget()
-        self.loss_plot.setFixedHeight(155)
-        layout.addWidget(self.loss_plot)
+        self.loss_plot.setMinimumHeight(155)
+        layout.addWidget(self.loss_plot, 1)
         self._curves, self._loss_curves = {}, {}
         if PlotWidget is not QWidget:
             self.diagnosis_plot.addLegend(colCount=3, offset=(10, 5), labelTextColor="#475569", brush=(255, 255, 255, 230))
@@ -487,6 +520,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(self.report_tab)
         layout.setContentsMargins(0, 12, 0, 0)
         layout.setSpacing(16)
+        layout.addWidget(self._create_vpn_strip())
         form = QFormLayout()
         initial = QDateTime.fromString(now().isoformat(timespec="seconds") + "+07:00", Qt.ISODate)
         self.start_time = QDateTimeEdit(initial.addSecs(-3600))

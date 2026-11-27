@@ -18,6 +18,12 @@ BADGES = {
     "danger": ("#FEE2E2", "#B91C1C"),
     "offline": ("#F1F5F9", "#64748B"),
 }
+VPN_STRIP_BACKGROUND = BADGES["pending"][0]
+VPN_STRIP_TEXT = BADGES["pending"][1]
+VPN_STRIP_BORDER = "#FDE68A"
+VPN_STRIP_RADIUS = 8
+VPN_STRIP_FONT_SIZE = 12
+
 ATTENTION_ROLE = int(Qt.UserRole) + 10
 
 STYLESHEET = """
@@ -79,6 +85,12 @@ QScrollBar::handle { background: #CBD5E1; border-radius: 4px; min-height: 24px; 
 QScrollBar::handle:hover { background: #94A3B8; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0px; height: 0px; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+"""
+
+STYLESHEET += f"""
+QLabel#vpnStrip {{ background: {VPN_STRIP_BACKGROUND}; color: {VPN_STRIP_TEXT};
+    border: 1px solid {VPN_STRIP_BORDER}; border-radius: {VPN_STRIP_RADIUS}px;
+    font-size: {VPN_STRIP_FONT_SIZE}px; padding: 4px 12px; }}
 """
 
 
