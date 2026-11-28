@@ -39,6 +39,8 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMenu,
+    QToolButton,
+    QWidgetAction,
     QInputDialog,
     QMessageBox,
     QPushButton,
@@ -279,6 +281,32 @@ class MainWindow(QMainWindow):
         overview_layout.insertLayout(1, statistics)
         self.tabs = HeaderTabs()
         self.tabs.setCornerWidget(logo, Qt.TopLeftCorner)
+        self.settings_button = QToolButton()
+        self.settings_button.setText("⚙︎")
+        self.settings_button.setObjectName("settingsButton")
+        self.settings_button.setAccessibleName("Cài đặt và dữ liệu")
+        self.settings_button.setToolTip("Cài đặt và dữ liệu")
+        self.settings_button.setPopupMode(QToolButton.InstantPopup)
+        settings_menu = QMenu(self.settings_button)
+        settings_menu.addAction("Cài đặt…", self.show_settings)
+        settings_menu.addSeparator()
+        settings_menu.addAction("Sao lưu CSDL mạng hiện tại…", self.backup_database)
+        settings_menu.addAction("Xem hồ sơ mạng / lịch sử cũ…", self.select_history)
+        settings_menu.addSeparator()
+        restore = QPushButton("Khôi phục CSDL mạng hiện tại…")
+        restore.setObjectName("restoreMenuAction")
+        restore.clicked.connect(settings_menu.close)
+        restore.clicked.connect(self.restore_database)
+        restore_action = QWidgetAction(settings_menu)
+        restore_action.setDefaultWidget(restore)
+        settings_menu.addAction(restore_action)
+        self.settings_button.setMenu(settings_menu)
+        settings_corner = QWidget()
+        settings_layout = QHBoxLayout(settings_corner)
+        settings_layout.setContentsMargins(TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_24"], TOKENS["space_0"])
+        settings_layout.addWidget(self.settings_button)
+        settings_corner.setFixedHeight(TOKENS["header_height"])
+        self.tabs.setCornerWidget(settings_corner, Qt.TopRightCorner)
         main_layout.addWidget(self.tabs)
         self.setCentralWidget(central)
         self.statusBar().messageChanged.connect(self._sync_status_bar_visibility)
@@ -386,19 +414,20 @@ class MainWindow(QMainWindow):
         for button in (self.refresh_action, self.trust_action, self.trust_all_action, self.rename_action):
             options.addWidget(button)
         options.addStretch()
-        tools = QPushButton("Công cụ")
-        menu = QMenu(tools)
-        for title, handler in (("Hoàn tất thiết lập / Bật cảnh báo", self.finish_setup),
-                               ("Xác nhận MAC router đã chọn", self.accept_gateway),
-                               ("Traceroute", self.trace_route), ("Lịch sử thiết bị đã chọn", self.show_presence),
-                               ("Xuất danh sách CSV", self.export_csv), ("Quét kênh Wi-Fi", self.show_wifi),
-                               ("Cài đặt", self.show_settings), ("Sao lưu CSDL mạng hiện tại", self.backup_database),
-                               ("Khôi phục CSDL mạng hiện tại", self.restore_database),
-                               ("Xem hồ sơ mạng / lịch sử cũ", self.select_history)):
-            menu.addAction(title, handler)
-        tools.setMenu(menu)
-        options.addWidget(tools)
+        self.csv_action = QPushButton("Xuất CSV")
+        self.csv_action.clicked.connect(self.export_csv)
+        options.insertWidget(4, self.csv_action)
         layout.addLayout(options)
+        self.setup_banner = QFrame()
+        self.setup_banner.setObjectName("setupNotice")
+        notice = QHBoxLayout(self.setup_banner)
+        notice.setContentsMargins(TOKENS["space_8"], TOKENS["space_4"], TOKENS["space_8"], TOKENS["space_4"])
+        notice.addWidget(QLabel("Cảnh báo thiết bị lạ chưa bật."), 1)
+        complete = QPushButton("Hoàn tất thiết lập")
+        complete.setObjectName("enableAlertsLink")
+        complete.clicked.connect(self.finish_setup)
+        notice.addWidget(complete)
+        layout.addWidget(self.setup_banner)
         self.device_table = DeviceTable()
         self.device_table.setObjectName("deviceTable")
         self.device_table.setColumnCount(len(Col))
@@ -482,12 +511,20 @@ class MainWindow(QMainWindow):
                 self.device_table.setItem(row, 0, placeholder)
                 self.device_table.setSpan(row, 0, 1, len(Col))
                 self._device_detail_widget = DeviceDetailsWidget(self._device_cache[mac])
+                self._device_detail_widget.history_requested.connect(lambda mac=mac: self._show_device_history(mac))
+                self._device_detail_widget.gateway_requested.connect(lambda mac=mac: self._accept_device_gateway(mac))
                 self._device_detail_widget.height_changed.connect(self._resize_device_detail_row)
                 self._device_detail_widget.edit_note_requested.connect(lambda mac=mac: self._edit_device_note(mac))
                 self.device_table.setCellWidget(row, 0, self._device_detail_widget)
                 self._reindex_device_rows()
             else:
                 self._device_detail_widget.update_device(self._device_cache[mac])
+            device = self._device_cache[mac]
+            try:
+                events = self.backend.get_device_history(mac, 24)
+            except Exception:
+                events = []
+            self._device_detail_widget.update_context(events, device.ip == self.backend.get_connection_status().get("gateway"))
             self.device_table.setRowHeight(row, self._device_detail_widget.sizeHint().height() + 2)
         for device_mac, row in self._device_rows.items():
             button = self.device_table.cellWidget(row, Col.EXPAND)
@@ -756,6 +793,7 @@ class MainWindow(QMainWindow):
             self.device_table.verticalScrollBar().setValue(scroll)
             try:
                 first = self.backend.is_first_run()
+                self.setup_banner.setVisible(first)
                 self.enable_alerts_link.setVisible(first)
                 self.baseline_label.setVisible(not first)
                 self.baseline_label.setText("Cảnh báo: đang bật" if not first else "")
@@ -1025,6 +1063,8 @@ class MainWindow(QMainWindow):
     def trust_all_devices(self) -> None:
         if not self._can_edit_displayed():
             return
+        if QMessageBox.question(self, "Tin cậy tất cả", "Đánh dấu tin cậy tất cả thiết bị trong hồ sơ mạng hiện tại?") != QMessageBox.Yes:
+            return
         try:
             for device in self.backend.list_devices():
                 if not device.trusted:
@@ -1177,24 +1217,46 @@ class MainWindow(QMainWindow):
         if device and QMessageBox.question(self, "Xác nhận router", f"Bạn đã kiểm tra router thực tế và xác nhận MAC {device.mac}? Thay đổi này cập nhật mốc so sánh gateway của mạng hiện tại.") == QMessageBox.Yes:
             try:
                 self.backend.accept_gateway(device.mac, context=context)
-                self.statusBar().showMessage("Đã cập nhật mốc MAC router cho mạng hiện tại.", 10000)
+                if self._device_detail_widget is not None:
+                    self._device_detail_widget.gateway_notice.setText("Đã cập nhật MAC mốc.")
+                else:
+                    self.statusBar().showMessage("Đã cập nhật mốc MAC router cho mạng hiện tại.", 10000)
             except Exception as exc:
                 QMessageBox.critical(self, "Router", str(exc))
 
     def trace_route(self):
         try:
             self.backend.run_traceroute()
-            self.tabs.setCurrentWidget(self.report_tab)
             self.report_text.setPlainText("Đang traceroute trong nền…")
         except Exception as exc:
             QMessageBox.warning(self, "Traceroute", str(exc))
 
+    def _accept_device_gateway(self, mac):
+        if mac in self._device_rows:
+            self.device_table.setCurrentCell(self._device_rows[mac], Col.NAME)
+            self.accept_gateway()
+
     def show_presence(self):
         device = self._row_to_device(self.device_table.currentRow())
         if device:
-            rows = self.backend.get_device_history(device.mac, 24)
-            self.tabs.setCurrentWidget(self.report_tab)
-            self.report_text.setPlainText("Lịch sử quan sát 24 giờ (không xác thực thiết bị; không suy diễn qua khoảng ứng dụng ngừng chạy):\n" + "\n".join(f"{ts:%d/%m %H:%M:%S}: {'ngừng/chưa giám sát' if online is None else 'có phản hồi' if online else 'vắng ARP'}" for ts, online in rows))
+            self._show_device_history(device.mac)
+
+    def _show_device_history(self, mac):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Lịch sử thiết bị · 24 giờ")
+        dialog.resize(TOKENS["history_dialog_width"], TOKENS["history_dialog_height"])
+        layout = QVBoxLayout(dialog)
+        table = LightTable(0, 2)
+        table.setHorizontalHeaderLabels(["THỜI GIAN", "TRẠNG THÁI QUAN SÁT"])
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        for stamp, online in self.backend.get_device_history(mac, 24):
+            row = table.rowCount()
+            table.insertRow(row)
+            table.setItem(row, 0, QTableWidgetItem(stamp.strftime("%d/%m/%Y %H:%M:%S")))
+            table.setItem(row, 1, QTableWidgetItem("Không có dữ liệu" if online is None else "Có phản hồi" if online else "Vắng ARP"))
+        layout.addWidget(table)
+        dialog.exec()
 
     def export_csv(self):
         from extras.csv_export import export_devices
@@ -1207,7 +1269,6 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "CSV", str(exc))
 
     def show_wifi(self):
-        self.tabs.setCurrentWidget(self.report_tab)
         self.report_text.setPlainText("Đang quét Wi-Fi trong nền…")
         self.backend.run_wifi_scan()
 
@@ -1275,7 +1336,7 @@ class MainWindow(QMainWindow):
 
     def restore_database(self):
         path, _ = QFileDialog.getOpenFileName(self, "Khôi phục mạng hiện tại", "", "SQLite (*.sqlite *.db)")
-        if path and QMessageBox.question(self, "Khôi phục", "Dừng theo dõi và khôi phục hồ sơ đang chọn từ bản sao này? Dữ liệu hiện tại sẽ được sao lưu trước.") == QMessageBox.Yes:
+        if path and QMessageBox.question(self, "Khôi phục", "Khôi phục sẽ ghi đè dữ liệu trong hồ sơ mạng hiện tại. Bạn có chắc muốn tiếp tục? Ứng dụng sẽ dừng theo dõi và sao lưu dữ liệu hiện tại trước.") == QMessageBox.Yes:
             try:
                 self.backend.restore_database(path)
                 self.refresh_devices()

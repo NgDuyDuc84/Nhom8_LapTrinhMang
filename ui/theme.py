@@ -42,6 +42,9 @@ TOKENS = {
     "plot_min_height": 240, "plot_grid_alpha": .15, "chart_tab_height": 28,
     "measurement_row_height": 28, "measurement_header_height": 30,
     "diagnosis_text_max_height": 48,
+    "presence_height": 24, "presence_online": BADGES["success"][1],
+    "presence_offline": "#475569", "presence_unknown": "#E3E8F0",
+    "history_dialog_width": 720, "history_dialog_height": 480,
     "note_max_height": 140, "note_min_height": 32, "note_edit_height": 64,
     "detail_row_height": 48, "detail_row_padding": 8, "detail_action_width": 112, "detail_action_inner_width": 90,
     "detail_caption_width": 235, "note_dot_size": 6,
@@ -67,6 +70,11 @@ QLabel#subtitle { color: ${secondary}; }
 QLabel#connection { color: ${value}; font-size: ${font_caption}px; padding: ${space_0}px; border: none; }
 QLabel#environment { background: ${warning_background}; color: ${warning_text}; padding: ${space_4}px ${space_8}px;
     border: 1px solid ${warning_border}; border-radius: ${radius_banner}px; }
+QToolButton#settingsButton { background: transparent; border: none; font-size: ${font_expander}px; padding: ${space_8}px; }
+QToolButton#settingsButton::menu-indicator { image: none; }
+QToolButton#settingsButton:hover { background: ${hover}; }
+QPushButton#restoreMenuAction { color: ${danger_text}; border: none; text-align: left; }
+QFrame#setupNotice { background: ${warning_background}; border: 1px solid ${warning_border}; border-radius: ${radius_banner}px; }
 QLabel#scanProgress { color: ${secondary}; font-size: ${font_caption}px; }
 QLabel[connectionHint="true"] { color: ${secondary}; font-size: ${font_caption}px; }
 QPushButton#enableAlertsLink { background: transparent; border: none; color: ${accent}; font-size: ${font_caption}px; padding: 0; min-height: 0; }
@@ -320,9 +328,10 @@ class HeaderTabs(QTabWidget):
 
     def paintEvent(self, event):
         # Fusion đặt corner theo sizeHint nội bộ; ghim logo vào đúng dải header.
-        corner = self.cornerWidget(Qt.TopLeftCorner)
-        if corner is not None and corner.y() != 0:
-            corner.move(corner.x(), 0)
+        for position in (Qt.TopLeftCorner, Qt.TopRightCorner):
+            corner = self.cornerWidget(position)
+            if corner is not None and corner.y() != 0:
+                corner.move(corner.x(), 0)
         painter = QPainter(self)
         painter.fillRect(0, 0, self.width(), TOKENS["header_height"], QColor(TOKENS["surface"]))
         painter.setPen(QColor(BORDER))

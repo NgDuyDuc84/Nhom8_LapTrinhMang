@@ -9,6 +9,7 @@ from extras.device_identity import device_title, manufacturer_label
 from extras.mac_random import is_randomized
 from ui.device_columns import DeviceColumn as Col
 from ui.theme import LightTable, TOKENS
+from ui.presence import PresenceStrip
 
 
 class DeviceTable(LightTable):
@@ -65,6 +66,8 @@ def detail_fields(device):
 class DeviceDetailsWidget(QFrame):
     edit_note_requested = Signal()
     height_changed = Signal()
+    history_requested = Signal()
+    gateway_requested = Signal()
 
     def __init__(self, device, parent=None):
         super().__init__(parent)
@@ -74,7 +77,32 @@ class DeviceDetailsWidget(QFrame):
         self._fields = []
         self._row_widgets = {}
         self._fitting_rows = False
-        self._layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"])
+        outer.setSpacing(TOKENS["space_0"])
+        self._layout = QVBoxLayout()
+        outer.addLayout(self._layout)
+        self.history_area = QWidget()
+        history = QHBoxLayout(self.history_area)
+        history.setContentsMargins(TOKENS["space_14"], TOKENS["space_4"], TOKENS["space_14"], TOKENS["space_4"])
+        history.addWidget(QLabel("Lịch sử 24 giờ"))
+        self.presence_strip = PresenceStrip()
+        history.addWidget(self.presence_strip, 1)
+        detail = QPushButton("Xem chi tiết")
+        detail.setObjectName("detailCopy")
+        detail.clicked.connect(self.history_requested.emit)
+        history.addWidget(detail)
+        outer.addWidget(self.history_area)
+        self.gateway_area = QWidget()
+        gateway = QHBoxLayout(self.gateway_area)
+        self.gateway_notice = QLabel()
+        self.gateway_notice.setObjectName("subtitle")
+        gateway.addWidget(self.gateway_notice, 1)
+        self.gateway_button = QPushButton("Đặt làm MAC mốc")
+        self.gateway_button.clicked.connect(self.gateway_requested.emit)
+        gateway.addWidget(self.gateway_button)
+        outer.addWidget(self.gateway_area)
+        self.gateway_area.hide()
         self._layout.setContentsMargins(TOKENS["space_14"], TOKENS["space_4"], TOKENS["space_14"], TOKENS["space_4"])
         self._layout.setSpacing(TOKENS["space_0"])
         self._layout.setAlignment(Qt.AlignTop)
@@ -157,6 +185,10 @@ class DeviceDetailsWidget(QFrame):
         self._fields = fields
         self._fit_row_heights()
         self._layout.activate()
+
+    def update_context(self, events, is_gateway):
+        self.presence_strip.update_events(events)
+        self.gateway_area.setVisible(is_gateway)
 
     def _fit_row_heights(self):
         if self._fitting_rows or not self._rows:

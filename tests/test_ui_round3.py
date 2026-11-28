@@ -3,6 +3,9 @@ import os
 from pathlib import Path
 
 import pytest
+from unittest.mock import Mock
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QMessageBox, QPushButton
 
 from tests.test_ui_layout import layout_ui as layout_ui
 from ui.device_columns import DeviceColumn as Col
@@ -52,3 +55,30 @@ def test_round3_capture(layout_ui):
             app.processEvents()
             assert ui.size().width() == width and ui.size().height() == height
             assert ui.grab().save(str(folder / f"step{step}_dot3_{name}_{width}x{height}.png"))
+
+
+def test_tools_are_rehomed_without_automatic_navigation(layout_ui, monkeypatch):
+    app, backend, ui = layout_ui
+    assert not any(button.text() == "Công cụ" for button in ui.findChildren(QPushButton))
+    assert ui.settings_button.accessibleName() == "Cài đặt và dữ liệu"
+    actions = [action.text() for action in ui.settings_button.menu().actions() if action.text()]
+    assert actions == ["Cài đặt…", "Sao lưu CSDL mạng hiện tại…", "Xem hồ sơ mạng / lịch sử cũ…"]
+    assert ui.settings_button.menu().findChild(QPushButton, "restoreMenuAction")
+    backend.run_traceroute = Mock()
+    backend.run_wifi_scan = Mock()
+    ui.tabs.setCurrentIndex(0)
+    ui.trace_route()
+    assert ui.tabs.currentIndex() == 0
+    ui.show_wifi()
+    assert ui.tabs.currentIndex() == 0
+    ui.device_table.selectRow(0)
+    monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.Rejected)
+    ui.show_presence()
+    assert ui.tabs.currentIndex() == 0
+    backend.set_trusted = Mock()
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.No)
+    ui.trust_all_devices()
+    backend.set_trusted.assert_not_called()
+    ui._toggle_device_details(next(iter(ui._device_rows)))
+    assert ui._device_detail_widget.presence_strip.states == [None] * 24
+    assert ui._device_detail_widget.gateway_area.isHidden()
