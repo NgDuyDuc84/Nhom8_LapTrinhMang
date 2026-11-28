@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.formatting import fmt_ms, device_status_label
 from ui.device_columns import DeviceColumn as Col
 from ui.device_details import DeviceTable, DeviceDetailsWidget
 from ui.theme import ATTENTION_ROLE, NOTE_ROLE, BADGES, CHART_COLORS, TOKENS, HeaderTabs, LightTable, apply_light_theme, badge_stylesheet
@@ -146,6 +147,9 @@ class MainWindow(QMainWindow):
         self._device_detail_widget = None
         self._refreshing = False
         self._device_cache = {}
+        self._service_statuses = {}
+        self._initial_scan_complete = False
+        self._scan_context = None
         self._display_alert_context = None
         self._device_offset = 0
         self._device_page_size = 250
@@ -211,13 +215,31 @@ class MainWindow(QMainWindow):
         self.scan_progress_label = QLabel()
         self.scan_progress_label.setObjectName("scanProgress")
         self.scan_progress_label.setTextFormat(Qt.PlainText)
-        self.scan_progress_label.setWordWrap(True)
+        self.scan_progress_label.setWordWrap(False)
         self.scan_progress_label.hide()
-        connection_row = QHBoxLayout()
-        connection_row.setSpacing(TOKENS["space_16"])
+        self.device_hint_label = QLabel("Nhận diện ⓘ")
+        self.device_hint_label.setToolTip("Loại có chữ “gợi ý” chưa được xác nhận. Chọn thiết bị để xem Chi tiết / Sửa tên.")
+        self.enable_alerts_link = QPushButton("Bật cảnh báo")
+        self.enable_alerts_link.setObjectName("enableAlertsLink")
+        self.enable_alerts_link.clicked.connect(self.finish_setup)
+        self.baseline_label = QLabel()
+        self.baseline_label.setObjectName("connectionStatus")
+        self.service_status_label = QLabel()
+        self.service_status_label.setObjectName("connectionStatus")
+        self.service_status_label.hide()
+        self.connection_summary = QWidget()
+        connection_row = QHBoxLayout(self.connection_summary)
+        connection_row.setContentsMargins(TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"])
+        connection_row.setSpacing(TOKENS["space_8"])
         connection_row.addWidget(self.connection_label, 1)
-        connection_row.addWidget(self.scan_progress_label, 1)
-        overview_layout.insertLayout(0, connection_row)
+        for label in (self.scan_progress_label, self.device_hint_label, self.enable_alerts_link, self.baseline_label, self.service_status_label):
+            label.setProperty("connectionHint", True)
+            if isinstance(label, QLabel):
+                label.setTextFormat(Qt.PlainText)
+                label.setWordWrap(False)
+            label.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+            connection_row.addWidget(label)
+        overview_layout.insertWidget(0, self.connection_summary)
         self._environment_warnings = list(warnings or [])
         self._vpn_strips = []
         self.environment_label = QLabel("\n".join(self._environment_warnings))
@@ -232,7 +254,7 @@ class MainWindow(QMainWindow):
         for key, label, color in (
             ("total", "Tổng thiết bị đã biết", TOKENS["accent"]),
             ("online", "Đang online", BADGES["success"][1]),
-            ("pending", "Chưa xác minh", BADGES["pending"][1]),
+            ("pending", "Chưa thấy trong phiên", BADGES["pending"][1]),
             ("untrusted", "Chưa tin cậy", BADGES["warning"][1]),
         ):
             card = QFrame()
@@ -259,6 +281,8 @@ class MainWindow(QMainWindow):
         self.tabs.setCornerWidget(logo, Qt.TopLeftCorner)
         main_layout.addWidget(self.tabs)
         self.setCentralWidget(central)
+        self.statusBar().messageChanged.connect(self._sync_status_bar_visibility)
+        self.statusBar().hide()
 
         self.devices_tab = QWidget()
         self.alerts_tab = QWidget()
@@ -305,7 +329,7 @@ class MainWindow(QMainWindow):
         self.backend.service_status_changed.connect(self.on_service_status)
         self.backend.report_finished.connect(self.on_report_finished)
         self.backend.utility_finished.connect(self.report_text.setPlainText)
-        self.backend.traceroute_done.connect(lambda hops: self.report_text.setPlainText("Traceroute (hop quan sát, chưa xác minh ISP):\n" + "\n".join(f"{h.ttl}: {h.ip or '*'} - {h.rtt_ms if h.rtt_ms is not None else 'N/A'} ms" for h in hops)))
+        self.backend.traceroute_done.connect(lambda hops: self.report_text.setPlainText("Traceroute (hop quan sát, chưa xác minh ISP):\n" + "\n".join(f"{h.ttl}: {h.ip or '—'} - {fmt_ms(h.rtt_ms)}" for h in hops)))
 
     @Slot()
     def request_network_refresh(self) -> None:
@@ -359,10 +383,6 @@ class MainWindow(QMainWindow):
         self.overview_scroll.setFixedHeight(TOKENS["overview_min_height"])
         layout.addWidget(self.overview_scroll)
         options = QHBoxLayout()
-        hint = QLabel("Loại có chữ “gợi ý” chưa được xác nhận. Chọn thiết bị để xem Chi tiết / Sửa tên.")
-        hint.setObjectName("subtitle")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
         for button in (self.refresh_action, self.trust_action, self.trust_all_action, self.rename_action):
             options.addWidget(button)
         options.addStretch()
@@ -379,9 +399,6 @@ class MainWindow(QMainWindow):
         tools.setMenu(menu)
         options.addWidget(tools)
         layout.addLayout(options)
-        self.baseline_label = QLabel()
-        self.baseline_label.setWordWrap(True)
-        layout.addWidget(self.baseline_label)
         self.device_table = DeviceTable()
         self.device_table.setObjectName("deviceTable")
         self.device_table.setColumnCount(len(Col))
@@ -699,14 +716,15 @@ class MainWindow(QMainWindow):
             for key, value in {"total": len(devices), "online": statuses.count("Online"),
                                "pending": sum(v.startswith("Chưa xác minh") for v in statuses),
                                "untrusted": sum(not d.trusted for d in devices)}.items():
-                self._stat_values[key].setText(str(value))
+                pending_scan = self._is_initial_scan_pending() and key in ("online", "pending")
+                self._stat_values[key].setText("…" if pending_scan else str(value))
             for device, status in zip(page_devices, page_statuses):
                 row = self._device_rows.get(device.mac)
                 if row is None:
                     row = self.device_table.rowCount()
                     self.device_table.insertRow(row)
                     self._device_rows[device.mac] = row
-                values = [device_title(device), type_label(device), status,
+                values = [device_title(device), type_label(device), device_status_label(status),
                           device.last_seen.strftime("%d/%m %H:%M:%S"), ""]
                 for column, value in enumerate(values):
                     item = self.device_table.item(row, column)
@@ -738,9 +756,18 @@ class MainWindow(QMainWindow):
             self.device_table.verticalScrollBar().setValue(scroll)
             try:
                 first = self.backend.is_first_run()
-                self.baseline_label.setText("Chưa bật cảnh báo thiết bị chưa tin cậy. Kiểm tra danh sách, sau đó chọn Công cụ → Hoàn tất thiết lập." if first else "Đã bật cảnh báo thiết bị chưa tin cậy cho hồ sơ mạng này. MAC/ARP là thông tin quan sát, không xác thực danh tính.")
+                self.enable_alerts_link.setVisible(first)
+                self.baseline_label.setVisible(not first)
+                self.baseline_label.setText("Cảnh báo: đang bật" if not first else "")
+                self.baseline_label.setToolTip("Chưa bật cảnh báo thiết bị chưa tin cậy. Kiểm tra danh sách, sau đó chọn Công cụ → Hoàn tất thiết lập." if first else "Đã bật cảnh báo thiết bị chưa tin cậy cho hồ sơ mạng này. MAC/ARP là thông tin quan sát, không xác thực danh tính.")
+                self.enable_alerts_link.setToolTip(self.baseline_label.toolTip())
+                self._set_connection_status_tone(self.baseline_label, "success")
             except Exception as exc:
-                self.baseline_label.setText(f"Chưa đọc được trạng thái thiết lập: {exc}")
+                self.enable_alerts_link.hide()
+                self.baseline_label.show()
+                self.baseline_label.setText("Cảnh báo: chưa rõ")
+                self.baseline_label.setToolTip(f"Chưa đọc được trạng thái thiết lập: {exc}")
+                self._set_connection_status_tone(self.baseline_label, "pending")
         finally:
             self._refreshing = False
             self.device_table.setUpdatesEnabled(True)
@@ -837,7 +864,7 @@ class MainWindow(QMainWindow):
             result = results.get(target)
             samples = [s for s in history[target] if s.status in {"ok", "timeout"} and (not addresses.get(target) or s.address == addresses.get(target) or not s.address)][-30:]
             loss = sum(sample.loss_pct for sample in samples) / len(samples) if samples else None
-            rtt = f"{result.rtt_ms:.2f} ms" if result and result.rtt_ms is not None else "—"
+            rtt = fmt_ms(result.rtt_ms) if result else "—"
             status = statuses.get(target, "Chưa đo trong phiên")
             if result:
                 status = ("Có phản hồi" if result.rtt_ms is not None else "Không có phản hồi") + f" lúc {result.ts:%H:%M:%S}"
@@ -889,6 +916,10 @@ class MainWindow(QMainWindow):
         current = self.backend.get_connection_status()
         if any(current.get(key, False if key == "connected" else "") != value for key, value in status.items()):
             return
+        context = (status.get("generation"), status.get("ip"), status.get("connected"))
+        if context != self._scan_context:
+            self._scan_context = context
+            self._initial_scan_complete = False
         self._measurements = {}
         self._latest_diagnosis = None
         self._device_offset = 0
@@ -1055,39 +1086,73 @@ class MainWindow(QMainWindow):
         try:
             self.backend.export_report_async(start, end, save_path)
             self.export_btn.setEnabled(False)
-            self.report_action.setEnabled(False)
             self.cancel_export_btn.setEnabled(True)
             self.report_text.setPlainText("Đang tổng hợp dữ liệu và dựng PDF ở nền…")
         except Exception as exc:  # pragma: no cover - UI-level handling
             QMessageBox.critical(self, "Lỗi xuất báo cáo", str(exc))
+
+    def _is_initial_scan_pending(self):
+        return (self.backend.get_connection_status().get("connected", False)
+                and self.backend.get_alert_context().get("mode") != "history"
+                and not self._initial_scan_complete)
 
     @Slot(object)
     def on_scan_progress_changed(self, progress):
         if progress != self.backend.get_scan_progress():
             return
         if not progress:
-            self.scan_progress_label.hide()
+            pending = self._is_initial_scan_pending()
+            self.scan_progress_label.setText("Đang quét…" if pending else "")
+            self.scan_progress_label.setVisible(pending)
+            self.scan_progress_label.setToolTip("Đang chờ lượt quét đầu tiên hoàn tất; chưa kết luận số thiết bị online.")
             return
         total, completed = progress["total_hosts"], progress["completed_hosts"]
         def number(value):
             return f"{value:,}".replace(",", ".")
-        text = f"Dải {progress['network']}: đã kiểm tra {number(completed)}/{number(total)} địa chỉ trong vòng quét ({completed/total:.1%})."
-        if total > progress["batch_hosts"]:
-            text += " Thiết bị được bổ sung dần; chỉ địa chỉ đã quét mới được tính vắng mặt."
-        self.scan_progress_label.setText(text)
-        self.scan_progress_label.show()
+        complete = bool(progress.get("sweep_complete", completed >= total))
+        text = f"Dải {progress['network']}: đã kiểm tra {number(completed)}/{number(total)} địa chỉ trong vòng quét."
+        text += " Thiết bị được bổ sung dần; chỉ địa chỉ đã quét mới được tính vắng mặt."
+        self.scan_progress_label.setText(f"Đang quét {number(completed)}/{number(total)}")
+        self.scan_progress_label.setToolTip(text)
+        self.scan_progress_label.setVisible(not complete)
+        if complete:
+            self._initial_scan_complete = True
+        if hasattr(self, "device_table"):
+            self.refresh_devices()
+
+    def _sync_status_bar_visibility(self, message):
+        self.statusBar().setVisible(bool(message))
+
+    @staticmethod
+    def _set_connection_status_tone(label, tone):
+        if label.property("tone") != tone:
+            label.setProperty("tone", tone)
+            label.style().unpolish(label)
+            label.style().polish(label)
 
     @Slot(object)
     def on_service_status(self, status):
+        service = status.get("service", "")
+        self._service_statuses[service] = dict(status)
+        names = {"arp_listener": "ARP", "arp": "ARP", "scan": "Quét mạng", "traceroute": "Traceroute"}
+        lines = []
+        for key, state in self._service_statuses.items():
+            name = names.get(key, key)
+            state_text = state.get("error") or ("đang hoạt động" if state.get("running") else "đã dừng")
+            lines.append(f"{name}: {state_text}")
+        errors = any(state.get("error") for state in self._service_statuses.values())
+        observed = self._service_statuses.get("arp_listener") or self._service_statuses.get("arp") or status
+        name = names.get(observed.get("service"), "Giám sát")
+        self.service_status_label.setText("Giám sát: có lỗi" if errors else f"{name}: hoạt động" if observed.get("running") else f"{name}: đã dừng")
+        self.service_status_label.setToolTip("\n".join(lines))
+        self._set_connection_status_tone(self.service_status_label, "danger" if errors else "success" if observed.get("running") else "offline")
+        self.service_status_label.show()
         if status.get("error"):
-            self.statusBar().showMessage(f"{status['service']}: {status['error']} - dữ liệu có thể đã cũ.", 20000)
-        elif status.get("running"):
-            self.statusBar().showMessage(f"{status['service']}: đang hoạt động", 3000)
+            self.statusBar().showMessage(f"{names.get(service, service)}: {status['error']} - dữ liệu có thể đã cũ.", 20000)
 
     @Slot(object)
     def on_report_finished(self, result):
         self.export_btn.setEnabled(True)
-        self.report_action.setEnabled(True)
         self.cancel_export_btn.setEnabled(False)
         self.report_text.setPlainText(f"Xuất PDF thành công:\n{result['path']}" if result.get("ok") else f"Xuất PDF chưa hoàn tất: {result.get('error', '')}")
 

@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt, QTimer, Signal, QRect
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QFrame, QHBoxLayout, QLabel, QPushButton,
-    QSizePolicy, QVBoxLayout, QHeaderView, QPlainTextEdit,
+    QSizePolicy, QVBoxLayout, QHeaderView, QPlainTextEdit, QWidget,
 )
 
 from extras.device_identity import device_title, manufacturer_label
@@ -72,9 +72,12 @@ class DeviceDetailsWidget(QFrame):
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self._rows = {}
         self._fields = []
+        self._row_widgets = {}
+        self._fitting_rows = False
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(TOKENS["space_14"], TOKENS["space_4"], TOKENS["space_14"], TOKENS["space_4"])
         self._layout.setSpacing(TOKENS["space_0"])
+        self._layout.setAlignment(Qt.AlignTop)
         self.update_device(device)
 
     def update_device(self, device):
@@ -85,46 +88,36 @@ class DeviceDetailsWidget(QFrame):
                 previous.hide()
                 previous.deleteLater()
             self._rows.clear()
+            self._row_widgets.clear()
             for index, (key, _) in enumerate(fields):
                 row = QFrame()
                 row.setObjectName("detailFirstRow" if index == 0 else "detailRow")
                 line = QHBoxLayout(row)
-                line.setContentsMargins(TOKENS["space_0"], TOKENS["space_4"], TOKENS["space_0"], TOKENS["space_4"])
+                line.setContentsMargins(TOKENS["space_0"], TOKENS["detail_row_padding"], TOKENS["space_0"], TOKENS["detail_row_padding"])
                 line.setSpacing(TOKENS["space_16"])
                 caption = QLabel(key)
                 caption.setObjectName("detailCaption")
+                caption.setFixedWidth(TOKENS["detail_caption_width"])
                 button = None
                 if key == "Ghi chú":
-                    # Nội dung chiếm toàn hàng, có cuộn riêng và dùng lại hộp thoại lưu hiện có.
-                    note_layout = QVBoxLayout()
-                    note_header = QHBoxLayout()
-                    edit = QPushButton("Sửa ghi chú")
-                    edit.setObjectName("detailCopy")
-                    edit.clicked.connect(self.edit_note_requested.emit)
-                    note_header.addWidget(caption)
-                    note_header.addStretch()
-                    note_header.addWidget(edit)
-                    note_layout.addLayout(note_header)
                     value = QPlainTextEdit()
                     value.setObjectName("detailNote")
                     value.setReadOnly(True)
                     value.setLineWrapMode(QPlainTextEdit.WidgetWidth)
                     value.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                    value.document().setDocumentMargin(TOKENS["space_0"])
+                    value.setMinimumHeight(TOKENS["space_0"])
                     value.setMaximumHeight(TOKENS["note_max_height"])
-                    value.setMinimumHeight(TOKENS["note_min_height"])
-                    note_layout.addWidget(value)
-                    line.addLayout(note_layout)
+                    edit = QPushButton("Sửa ghi chú")
+                    edit.setObjectName("detailCopy")
+                    edit.clicked.connect(self.edit_note_requested.emit)
+                    action = edit
                 else:
-                    caption.setMinimumWidth(TOKENS["detail_caption_width"])
                     value = QLabel()
                     value.setObjectName("detailValue")
                     value.setTextFormat(Qt.PlainText)
                     value.setTextInteractionFlags(Qt.TextSelectableByMouse)
                     value.setWordWrap(True)
-                    value.setMinimumWidth(0)
-                    value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-                    line.addWidget(caption)
-                    line.addWidget(value, 1)
                     if key in ("Địa chỉ IP", "Địa chỉ MAC (Physical address)"):
                         button = QPushButton("Sao chép")
                         button.setObjectName("detailCopy")
@@ -133,7 +126,16 @@ class DeviceDetailsWidget(QFrame):
                         timer.setSingleShot(True)
                         timer.timeout.connect(lambda b=button: b.setText("Sao chép"))
                         button.clicked.connect(lambda checked=False, v=value, b=button, t=timer: self._copy(v, b, t))
-                        line.addWidget(button)
+                        action = button
+                    else:
+                        action = QWidget()
+                value.setMinimumWidth(TOKENS["space_0"])
+                value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+                action.setFixedWidth(TOKENS["detail_action_width"])
+                line.addWidget(caption)
+                line.addWidget(value, 1)
+                line.addWidget(action, 0, Qt.AlignVCenter)
+                self._row_widgets[key] = row
                 self._layout.addWidget(row)
                 row.show()
                 self._rows[key] = (value, button)
@@ -153,25 +155,41 @@ class DeviceDetailsWidget(QFrame):
                 value.setText(text)
             value.setToolTip(text)
         self._fields = fields
-        self._fit_note_height()
+        self._fit_row_heights()
         self._layout.activate()
 
-    def _fit_note_height(self):
-        if "Ghi chú" not in self._rows:
+    def _fit_row_heights(self):
+        if self._fitting_rows or not self._rows:
             return
-        value, _ = self._rows["Ghi chú"]
-        bounds = value.fontMetrics().boundingRect(
-            QRect(0, 0, max(1, value.viewport().width()), 100000), Qt.TextWordWrap, value.toPlainText())
-        height = min(TOKENS["note_max_height"], max(TOKENS["note_min_height"], bounds.height() + TOKENS["space_8"]))
-        if value.height() != height:
-            value.setFixedHeight(height)
+        self._fitting_rows = True
+        try:
+            height = TOKENS["detail_row_height"]
+            padding = 2 * TOKENS["detail_row_padding"] + TOKENS["space_1"]
+            for key, (value, _) in self._rows.items():
+                if key == "Ghi chú":
+                    continue
+                bounds = value.fontMetrics().boundingRect(
+                    QRect(0, 0, max(1, value.width()), 100000), Qt.TextWordWrap, value.text())
+                height = max(height, bounds.height() + padding)
+            changed = any(row.height() != height for row in self._row_widgets.values())
+            for row in self._row_widgets.values():
+                row.setFixedHeight(height)
+            note, _ = self._rows["Ghi chú"]
+            # Căn giữa ghi chú một dòng; ghi chú dài cuộn trong cùng chiều cao hàng.
+            bounds = note.fontMetrics().boundingRect(
+                QRect(0, 0, max(1, note.viewport().width()), 100000), Qt.TextWordWrap, note.toPlainText())
+            inset = max(0, (height - padding - note.fontMetrics().height()) // 2) if bounds.height() <= note.fontMetrics().height() else 0
+            note.setViewportMargins(0, inset, 0, 0)
             self._layout.invalidate()
             self._layout.activate()
-            self.height_changed.emit()
+            if changed:
+                self.height_changed.emit()
+        finally:
+            self._fitting_rows = False
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._fit_note_height()
+        self._fit_row_heights()
 
     @staticmethod
     def _copy(value, button, timer):

@@ -33,8 +33,9 @@ def layout_ui():
     repository.set_name_note("00:11:22:33:44:60", "Thiết bị 1", "Máy tính làm việc\nDành cho nhóm phát triển NetGuard.")
     ui = MainWindow(backend, warnings=["Đang bật VPN (WARP): kết quả ping/traceroute có thể sai. Hãy kiểm tra kết nối."])
     ui.on_network_refresh_changed({"running": False, "message": "Đã làm mới mạng: 8 thiết bị đã biết.", "errors": []})
-    ui.scan_progress_label.setText("Dải 192.168.1.0/24: đã kiểm tra 254/254 địa chỉ trong vòng quét (100%).")
-    ui.scan_progress_label.show()
+    backend._scan_progress = {"network": "192.168.1.0/24", "total_hosts": 254,
+                              "completed_hosts": 254, "batch_hosts": 254}
+    ui.on_scan_progress_changed(backend.get_scan_progress())
     yield app, backend, ui
     ui._device_timer.stop()
     ui._diagnosis_timer.stop()
@@ -316,3 +317,95 @@ def test_opening_scrolls_parent_into_view_and_long_notes_scroll_independently(la
     assert note.height() <= 140
     assert note.verticalScrollBar().maximum() > 0
     assert table.horizontalScrollBar().maximum() == 0
+
+
+def test_network_metadata_shares_connection_row_and_preserves_full_help(layout_ui):
+    app, backend, ui = layout_ui
+    backend._emit_connection(NetInterface("Wi-Fi", "test", "192.168.102.7", "255.255.255.0",
+                                          "192.168.102.1", "00:11:22:33:44:55", False, True, 7))
+    backend._scan_progress = {"network": "192.168.102.0/24", "total_hosts": 254,
+                              "completed_hosts": 254, "batch_hosts": 128}
+    backend.scan_progress_changed.emit(backend.get_scan_progress())
+    backend.service_status_changed.emit({"service": "arp_listener", "running": True, "error": ""})
+    ui.show()
+    for width, height in ((1280, 720), (1000, 640), (1024, 672)):
+        ui.resize(width, height)
+        app.processEvents()
+        labels = (ui.device_hint_label, ui.enable_alerts_link, ui.service_status_label)
+        for label in labels:
+            assert label.parentWidget() is ui.connection_summary
+            assert abs(label.geometry().center().y() - ui.connection_label.geometry().center().y()) <= 1
+            assert label.geometry().right() < ui.connection_summary.width()
+            assert label.width() >= label.fontMetrics().horizontalAdvance(label.text())
+        assert ui.connection_label.width() >= ui.connection_label.sizeHint().width()
+        assert ui.device_footer.geometry().bottom() <= ui.devices_tab.height()
+        if os.environ.get("NETGUARD_CAPTURE_INLINE_STATUS"):
+            output = Path(__file__).resolve().parents[1] / "screenshots" / "inline_status"
+            output.mkdir(parents=True, exist_ok=True)
+            assert ui.grab().save(str(output / f"thiet_bi_{width}x{height}.png"))
+    assert ui.scan_progress_label.isHidden()
+    assert "192.168.102.0/24" in ui.scan_progress_label.toolTip()
+    assert "chỉ địa chỉ đã quét mới được tính vắng mặt" in ui.scan_progress_label.toolTip()
+    assert "Chi tiết / Sửa tên" in ui.device_hint_label.toolTip()
+    assert ui.enable_alerts_link.text() == "Bật cảnh báo"
+    assert "Công cụ → Hoàn tất thiết lập" in ui.baseline_label.toolTip()
+    assert ui.service_status_label.text() == "ARP: hoạt động"
+    assert not ui.statusBar().currentMessage()
+    assert ui.statusBar().isHidden()
+    for index in (1, 2, 3):
+        ui.tabs.setCurrentIndex(index)
+        app.processEvents()
+        assert not ui.connection_summary.isVisible()
+
+
+def test_service_status_keeps_errors_visible_without_overwriting_messages(layout_ui):
+    app, _, ui = layout_ui
+    ui.show()
+    app.processEvents()
+    ui.statusBar().showMessage("Cảnh báo cần xử lý", 10000)
+    ui.on_service_status({"service": "arp_listener", "running": True, "error": ""})
+    assert ui.statusBar().currentMessage() == "Cảnh báo cần xử lý"
+    ui.on_service_status({"service": "scan", "running": False, "error": "capture failed"})
+    assert ui.service_status_label.text() == "Giám sát: có lỗi"
+    assert "capture failed" in ui.service_status_label.toolTip()
+    assert "capture failed" in ui.statusBar().currentMessage()
+    assert ui.statusBar().isVisible()
+    ui.on_service_status({"service": "scan", "running": True, "error": ""})
+    assert ui.service_status_label.text() == "ARP: hoạt động"
+    ui.statusBar().clearMessage()
+    assert ui.statusBar().isHidden()
+
+
+def test_device_detail_sections_have_equal_height_and_spacing(layout_ui):
+    app, backend, ui = layout_ui
+    device = Device("192.168.102.1", "28:77:77:db:b5:6c", vendor="ZTE", name="Router / gateway", device_type="router")
+    backend.list_devices = Mock(return_value=[device])
+    ui.refresh_devices()
+    ui.show()
+    for width, height in ((1280, 720), (1000, 640)):
+        ui.resize(width, height)
+        ui._toggle_device_details(device.mac)
+        app.processEvents()
+        details = ui._device_detail_widget
+        rows = list(details._row_widgets.values())
+        assert len({row.height() for row in rows}) == 1
+        assert all(rows[index].geometry().bottom() + 1 == rows[index+1].geometry().top()
+                   for index in range(len(rows)-1))
+        buttons = [row.findChild(QPushButton) for row in rows if row.findChild(QPushButton)]
+        assert len({button.width() for button in buttons}) == 1
+        centers = [button.geometry().center().y() for button in buttons]
+        assert max(centers) - min(centers) <= 1
+        assert details._rows["Ghi chú"][0].height() <= rows[-1].height()
+        if os.environ.get("NETGUARD_CAPTURE_EVEN_DETAILS"):
+            output = Path(__file__).resolve().parents[1] / "screenshots" / "even_details"
+            output.mkdir(parents=True, exist_ok=True)
+            assert ui.grab().save(str(output / f"thiet_bi_{width}x{height}.png"))
+            assert details.grab().save(str(output / f"chi_tiet_{width}.png"))
+        ui._toggle_device_details(device.mac)
+    backend.list_devices = Mock(return_value=[replace(device, note="Ghi chú nhiều dòng\n" * 100)])
+    ui.refresh_devices()
+    ui._toggle_device_details(device.mac)
+    app.processEvents()
+    details = ui._device_detail_widget
+    assert len({row.height() for row in details._row_widgets.values()}) == 1
+    assert details._rows["Ghi chú"][0].verticalScrollBar().maximum() > 0

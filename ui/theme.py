@@ -29,6 +29,7 @@ TOKENS = {
     "selection": "#E0ECFF", "disabled": "#F1F5F9", "accent_hover": "#1D4ED8",
     "accent_pressed": "#1E40AF", "divider": "#EDF0F5", "header": "#F1F4F9",
     "scrollbar": "#CBD5E1", "warning_border": "#FDE68A",
+    "success_text": BADGES["success"][1], "danger_text": BADGES["danger"][1],
     "warning_background": BADGES["pending"][0], "warning_text": BADGES["pending"][1],
     "shadow": "#0F0F172A", "legend_surface": "#E6FFFFFF",
     "font_family": "Segoe UI", "font_base": 13, "font_brand": 19,
@@ -42,6 +43,7 @@ TOKENS = {
     "measurement_row_height": 28, "measurement_header_height": 30,
     "diagnosis_text_max_height": 48,
     "note_max_height": 140, "note_min_height": 32, "note_edit_height": 64,
+    "detail_row_height": 48, "detail_row_padding": 8, "detail_action_width": 112, "detail_action_inner_width": 90,
     "detail_caption_width": 235, "note_dot_size": 6,
     "cell_padding": 16, "stat_height": 72, "overview_max_height": 148,
     "overview_min_height": 92, "overview_height_base": 640,
@@ -66,6 +68,12 @@ QLabel#connection { color: ${value}; font-size: ${font_caption}px; padding: ${sp
 QLabel#environment { background: ${warning_background}; color: ${warning_text}; padding: ${space_4}px ${space_8}px;
     border: 1px solid ${warning_border}; border-radius: ${radius_banner}px; }
 QLabel#scanProgress { color: ${secondary}; font-size: ${font_caption}px; }
+QLabel[connectionHint="true"] { color: ${secondary}; font-size: ${font_caption}px; }
+QPushButton#enableAlertsLink { background: transparent; border: none; color: ${accent}; font-size: ${font_caption}px; padding: 0; min-height: 0; }
+QPushButton#enableAlertsLink:hover { text-decoration: underline; }
+QLabel#connectionStatus[tone="success"] { color: ${success_text}; }
+QLabel#connectionStatus[tone="pending"] { color: ${warning_text}; }
+QLabel#connectionStatus[tone="danger"] { color: ${danger_text}; }
 QFrame#statCard { background: ${surface}; border: 1px solid ${border}; border-radius: ${radius_card}px; }
 QLabel#statValue { font-size: ${font_stat}px; font-weight: 700; color: ${text}; }
 QLabel#statCaption { color: ${secondary}; font-size: ${font_caption}px; }
@@ -123,12 +131,13 @@ QLabel#identityEvidence { color: ${secondary}; padding: ${space_8}px ${space_0}p
 QLabel#diagnosisText { font-size: ${font_diagnosis}px; color: ${value}; padding: ${space_2}px; }
 QFrame#deviceDetails { background: ${surface}; border: 1px solid ${border}; border-radius: ${radius_card}px; }
 QFrame#detailRow { background: ${surface}; border: none; border-top: 1px solid ${border}; }
-QFrame#detailFirstRow { background: ${surface}; border: none; }
+QFrame#detailFirstRow { background: ${surface}; border: none; border-top: 1px solid transparent; }
 QLabel#detailCaption { color: ${text}; }
 QLabel#detailValue { color: ${value}; }
 QPlainTextEdit#detailNote { color: ${value}; background: ${surface}; border: none; padding: ${space_0}px; }
 QPlainTextEdit#detailNote[empty="true"] { color: ${secondary}; }
 QPushButton#detailCopy { min-width: 66px; padding: ${space_4}px ${space_10}px; }
+QFrame#deviceDetails QPushButton#detailCopy { min-width: ${detail_action_inner_width}px; max-width: ${detail_action_inner_width}px; }
 QPushButton#deviceExpander { background: transparent; border: none; border-radius: ${radius_control}px;
     color: ${secondary}; font-size: ${font_expander}px; padding: ${space_0}px; min-height: 0; }
 QPushButton#deviceExpander:hover { background: ${hover}; color: ${accent}; }

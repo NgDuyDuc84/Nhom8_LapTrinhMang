@@ -77,7 +77,7 @@ def test_real_scan_updates_ui_and_marks_cached_devices_unverified(real_ui):
     repository.upsert_device(Device('192.168.1.1', '00:11:22:33:44:66', online=True))
     backend._emit_connection(iface)
     window.refresh_devices()
-    assert window.device_table.item(0, Col.STATUS).text() == 'Chưa xác minh trong phiên'
+    assert window.device_table.item(0, Col.STATUS).text() == 'Chưa thấy trong phiên'
     entry = ScanEntry(iface.ip, iface.mac, True)
     loop = ScanLoop(interface_resolver=lambda: iface, scanner=lambda chosen: [entry],
                     on_device=backend._emit_device, on_scan=backend._emit_scan)
@@ -90,7 +90,7 @@ def test_real_scan_updates_ui_and_marks_cached_devices_unverified(real_ui):
     assert window.device_table.item(row, Col.STATUS).text() == 'Online'
     assert 'Nhà sản xuất' not in dict(window._device_detail_widget._fields)
     backend._emit_connection(None)
-    assert window.device_table.item(row, Col.STATUS).text() == 'Chưa xác minh (mất LAN)'
+    assert window.device_table.item(row, Col.STATUS).text() == 'Chưa thấy trong phiên (mất LAN)'
 
 
 def test_real_ping_cycle_and_socket_error_reach_ui(real_ui):
@@ -110,7 +110,7 @@ def test_real_ping_cycle_and_socket_error_reach_ui(real_ui):
     )
     backend._ping_monitor._cycle()
     assert window.measurement_table.item(0, 1).text() == iface.gateway
-    assert window.measurement_table.item(0, 2).text() == '4.25 ms'
+    assert window.measurement_table.item(0, 2).text() == '4.2 ms'
     assert window.measurement_table.item(2, 2).text() == '—'
     assert 'lỗi đo' in window.measurement_table.item(2, 4).text()
     assert iface.ip in window.connection_label.text()

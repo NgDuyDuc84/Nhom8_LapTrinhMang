@@ -269,3 +269,23 @@ def test_scan_progress_is_visible_and_stale_signal_cannot_restore_old_network(wi
     backend._emit_connection(None)
     ui.on_scan_progress_changed(progress)
     assert ui.scan_progress_label.isHidden()
+
+
+def test_report_buttons_recover_without_removed_header_action(window, monkeypatch, tmp_path):
+    backend, ui, _ = window
+    output = str(tmp_path / "report.pdf")
+    monkeypatch.setattr("ui.main_window.QFileDialog.getSaveFileName", lambda *a, **kw: (output, "PDF"))
+    export = Mock()
+    monkeypatch.setattr(backend, "export_report_async", export)
+    failure = Mock()
+    monkeypatch.setattr("ui.main_window.QMessageBox.critical", failure)
+    ui.export_btn.click()
+    export.assert_called_once()
+    assert not ui.export_btn.isEnabled()
+    assert ui.cancel_export_btn.isEnabled()
+    assert "Đang tổng hợp" in ui.report_text.toPlainText()
+    backend.report_finished.emit({"ok": True, "path": output})
+    assert ui.export_btn.isEnabled()
+    assert not ui.cancel_export_btn.isEnabled()
+    assert output in ui.report_text.toPlainText()
+    failure.assert_not_called()
