@@ -1,9 +1,10 @@
 """Bảng màu sáng và thành phần vẽ dùng chung cho NetGuard."""
 
 from string import Template
+import math
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPalette, QPen
+from PySide6.QtGui import QColor, QIcon, QPixmap, QFont, QFontMetrics, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QTableWidget, QTabWidget
 from ui.device_columns import DeviceColumn as Col
 
@@ -36,6 +37,9 @@ TOKENS = {
     "font_title": 22, "font_stat": 24, "font_caption": 12, "font_header": 11,
     "font_diagnosis": 14, "font_badge_large": 16, "font_expander": 20,
     "font_app_points": 10,
+    "gear_size": 24, "page_margin": 24, "page_top": 16,
+    "device_dialog_width": 640, "device_dialog_height": 520,
+    "settings_dialog_width": 640, "settings_dialog_height": 600,
     "window_width": 1024, "window_height": 672,
     "window_min_width": 1000, "window_min_height": 640, "header_height": 64,
     "logo_gap": 32, "device_row_height": 56, "device_header_height": 44,
@@ -43,7 +47,7 @@ TOKENS = {
     "report_summary_height": 140, "report_route_height": 130,
     "tool_row_height": 32,
     "plot_min_height": 240, "plot_grid_alpha": .15, "chart_tab_height": 28,
-    "measurement_row_height": 28, "measurement_header_height": 30,
+    "measurement_row_height": 24, "measurement_header_height": 28,
     "diagnosis_text_max_height": 48,
     "detail_compact_caption_width": 98, "compact_detail_row_height": 36,
     "expander_max_height": 260, "detail_extra_height": 74, "search_min_width": 180,
@@ -78,9 +82,11 @@ QLabel#environment { background: ${warning_background}; color: ${warning_text}; 
 QToolButton#settingsButton { background: transparent; border: none; font-size: ${font_expander}px; padding: ${space_8}px; }
 QToolButton#settingsButton::menu-indicator { image: none; }
 QToolButton#settingsButton:hover { background: ${hover}; }
+QToolButton#settingsButton:pressed { background: ${selection}; }
+QFrame#alertRow QLabel#subtitle { color: ${value}; }
 QPushButton#restoreMenuAction { color: ${danger_text}; border: none; text-align: left; }
 QFrame#setupNotice { background: ${warning_background}; border: 1px solid ${warning_border}; border-radius: ${radius_banner}px; }
-QLabel#scanProgress { color: ${secondary}; font-size: ${font_caption}px; }
+QLabel#scanProgress { color: ${warning_text}; background: ${warning_background}; border-radius: ${radius_small}px; font-size: ${font_caption}px; padding: 0 ${space_6}px; }
 QLabel[connectionHint="true"] { color: ${secondary}; font-size: ${font_caption}px; }
 QPushButton#enableAlertsLink { background: transparent; border: none; color: ${accent}; font-size: ${font_caption}px; padding: 0; min-height: 0; }
 QPushButton#enableAlertsLink:hover { text-decoration: underline; }
@@ -106,7 +112,7 @@ QPushButton[primary="true"] { background: ${accent}; color: ${surface}; border-c
 QPushButton[primary="true"]:hover { background: ${accent_hover}; border-color: ${accent_hover}; }
 QPushButton[primary="true"]:pressed { background: ${accent_pressed}; }
 QTabWidget::pane { border: none; background: transparent; }
-QTabBar { background: ${surface}; }
+QTabBar { background: transparent; }
 QTabBar::tab { background: transparent; color: ${secondary}; border: none;
     border-bottom: 2px solid transparent; padding: ${space_0}px ${space_20}px; min-height: 62px; margin-right: ${space_0}px; font-weight: 600; }
 QTabBar::tab:selected { color: ${accent}; border-bottom: 2px solid ${accent}; }
@@ -117,7 +123,7 @@ QTableWidget, QListWidget, QTextEdit, QPlainTextEdit { background: ${surface}; a
     selection-background-color: ${selection}; selection-color: ${text}; outline: none; }
 QTableWidget { gridline-color: ${divider}; }
 QHeaderView { background: ${header}; }
-QHeaderView::section { background: ${header}; color: ${secondary}; font-size: ${font_header}px;
+QHeaderView::section { background: ${header}; color: ${value}; font-size: ${font_header}px;
     font-weight: 600; padding: ${space_7}px ${space_10}px; border: none; border-bottom: 1px solid ${border}; }
 QTableCornerButton::section { background: ${header}; border: none; }
 QListWidget { padding: ${space_8}px; }
@@ -149,7 +155,7 @@ QListWidget#alertList::item { padding: 0; margin: ${space_4}px 0; }
 QFrame#alertRow { background: ${surface}; border: none; }
 QFrame#alertRow[selected="true"] { background: ${selection}; }
 QLabel#alertSeverity { border-radius: ${radius_small}px; padding: ${space_2}px ${space_6}px; font-size: ${font_caption}px; }
-QLabel#alertSeverity[tone="info"] { background: ${disabled}; color: ${secondary}; }
+QLabel#alertSeverity[tone="info"] { background: ${disabled}; color: ${value}; }
 QLabel#alertSeverity[tone="warning"] { background: ${warning_background}; color: ${warning_text}; }
 QLabel#alertSeverity[tone="danger"] { background: ${danger_background}; color: ${danger_text}; }
 QLabel#emptyState { color: ${secondary}; }
@@ -216,6 +222,7 @@ class LightTable(QTableWidget):
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(46)
         self.horizontalHeader().setMinimumHeight(42)
+        self.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.setAlternatingRowColors(True)
         self.setItemDelegate(LightTableDelegate(self))
 
@@ -302,8 +309,8 @@ class LightTableDelegate(QStyledItemDelegate):
             painter.drawText(badge.adjusted(9, 0, -9, 0), Qt.AlignVCenter | Qt.AlignLeft,
                              painter.fontMetrics().elidedText(text, Qt.ElideRight, max(0, int(width - 18))))
         else:
-            color = MUTED if text in ("", "—", "Chưa xác định") else (
-                SECONDARY if (table.objectName() == "deviceTable" and index.column() == Col.LAST_SEEN) else TEXT
+            color = TOKENS["value"] if text in ("", "—", "Chưa xác định") else (
+                TOKENS["value"] if (table.objectName() == "deviceTable" and index.column() == Col.LAST_SEEN) else TEXT
             )
             font = QFont(option.font)
             painter.setFont(font)
@@ -343,6 +350,7 @@ class HeaderTabs(QTabWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setDocumentMode(True)
+        self.tabBar().setDrawBase(False)
         self.tabBar().setExpanding(False)
         self.tabBar().setUsesScrollButtons(False)
         self.tabBar().setElideMode(Qt.ElideNone)
@@ -359,4 +367,26 @@ class HeaderTabs(QTabWidget):
         painter.setPen(QColor(BORDER))
         painter.drawLine(0, TOKENS["header_height"] - 1, self.width(), TOKENS["header_height"] - 1)
         painter.end()
-        super().paintEvent(event)
+        # Không gọi QTabWidget.paintEvent: Fusion vẽ thêm viền cục bộ tại corner.
+
+
+def settings_icon():
+    size = TOKENS["gear_size"]
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.translate(size / 2, size / 2)
+    path = QPainterPath()
+    for index in range(32):
+        angle = index * math.pi / 16
+        radius = size * (.43 if index % 4 in (0, 1) else .34)
+        point = QPointF(math.cos(angle) * radius, math.sin(angle) * radius)
+        path.moveTo(point) if index == 0 else path.lineTo(point)
+    path.closeSubpath()
+    hole = size * .14
+    path.addEllipse(QRectF(-hole, -hole, 2 * hole, 2 * hole))
+    path.setFillRule(Qt.OddEvenFill)
+    painter.fillPath(path, QColor(TEXT))
+    painter.end()
+    return QIcon(pixmap)

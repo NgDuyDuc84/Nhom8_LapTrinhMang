@@ -157,12 +157,12 @@ def test_measurement_error_updates_ui_and_persisted_diagnosis_immediately(scenar
     try:
         scenario.cycles(30)
         ui.refresh_diagnosis()
-        assert ui.verdict_label.text() == "ok"
+        assert ui.verdict_label.text() == "Ổn định"
         scenario.outcomes["external"] = RuntimeError("socket unavailable")
         scenario.cycles(1)
         app.processEvents()
         ui.refresh_diagnosis()
-        assert ui.verdict_label.text() == "unknown"
+        assert ui.verdict_label.text() == "Chưa đủ dữ liệu"
         assert backend.get_latest_diagnosis().verdict == "unknown"
         assert ui.measurement_table.item(2, 2).text() == "—"
         assert "lỗi đo" in ui.measurement_table.item(2, 4).text()

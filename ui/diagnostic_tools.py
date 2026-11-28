@@ -116,7 +116,7 @@ class WifiPanel(QWidget):
             parts = line.rsplit(" - ", 3)
             if len(parts) == 4 and parts[2].startswith("kênh "):
                 signal = parts[3].replace(" (ước lượng)", "").replace("None dBm", "—")
-                networks.append((parts[0] or "(Mạng ẩn)", parts[1], parts[2].removeprefix("kênh "), signal))
+                networks.append((parts[0] or "(Mạng ẩn)", "Chưa xác định" if parts[1] == "Unknown" else parts[1], parts[2].removeprefix("kênh "), signal))
             elif line.startswith("Gợi ý 2.4 GHz:"):
                 self.recommendation.setText(line.split(". Ước lượng")[0])
                 self.recommendation.setToolTip(line)

@@ -16,7 +16,7 @@ from html import escape
 from pathlib import Path
 import math
 
-from PySide6.QtCore import QDateTime, Qt, Slot, QTimer, QTimeZone, QThreadPool
+from PySide6.QtCore import QDateTime, Qt, Slot, QTimer, QTimeZone, QThreadPool, QSize
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -59,7 +59,7 @@ from ui.alert_widgets import AlertRow, alert_presentation
 from ui.report_preview import PreviewJob, ReportPreview, ReportStatus
 from ui.device_columns import DeviceColumn as Col
 from ui.device_details import DeviceTable, DeviceDetailsWidget
-from ui.theme import ATTENTION_ROLE, NOTE_ROLE, BADGES, CHART_COLORS, TOKENS, HeaderTabs, LightTable, apply_light_theme, badge_stylesheet
+from ui.theme import ATTENTION_ROLE, NOTE_ROLE, BADGES, CHART_COLORS, TOKENS, HeaderTabs, LightTable, settings_icon, apply_light_theme, badge_stylesheet
 
 try:
     from ui.network_plot import HistoryPlot as PlotWidget
@@ -78,7 +78,7 @@ class DeviceDialog(QDialog):
         super().__init__(parent)
         self.device = device
         self.setWindowTitle("Chi tiết và nhận diện thiết bị")
-        self.resize(640, 520)
+        self.resize(TOKENS["device_dialog_width"], TOKENS["device_dialog_height"])
 
         layout = QVBoxLayout(self)
         form = QFormLayout()
@@ -293,7 +293,8 @@ class MainWindow(QMainWindow):
         self.tabs = HeaderTabs()
         self.tabs.setCornerWidget(logo, Qt.TopLeftCorner)
         self.settings_button = QToolButton()
-        self.settings_button.setText("⚙︎")
+        self.settings_button.setIcon(settings_icon())
+        self.settings_button.setIconSize(QSize(TOKENS["gear_size"], TOKENS["gear_size"]))
         self.settings_button.setObjectName("settingsButton")
         self.settings_button.setAccessibleName("Cài đặt và dữ liệu")
         self.settings_button.setToolTip("Cài đặt và dữ liệu")
@@ -414,7 +415,7 @@ class MainWindow(QMainWindow):
 
     def _init_devices_tab(self) -> None:
         layout = QVBoxLayout(self.devices_tab)
-        layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
+        layout.setContentsMargins(TOKENS["page_margin"], TOKENS["page_top"], TOKENS["page_margin"], TOKENS["page_top"])
         layout.setSpacing(TOKENS["space_6"])
         self.overview_scroll = QScrollArea()
         self.overview_scroll.setObjectName("overviewScroll")
@@ -645,7 +646,7 @@ class MainWindow(QMainWindow):
 
     def _init_alerts_tab(self) -> None:
         layout = QVBoxLayout(self.alerts_tab)
-        layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
+        layout.setContentsMargins(TOKENS["page_margin"], TOKENS["page_top"], TOKENS["page_margin"], TOKENS["page_top"])
         filters = QHBoxLayout()
         self.alert_search = QLineEdit()
         self.alert_search.setPlaceholderText("Tìm cảnh báo")
@@ -681,13 +682,13 @@ class MainWindow(QMainWindow):
 
     def _init_diagnosis_tab(self) -> None:
         layout = QVBoxLayout(self.diagnosis_tab)
-        layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
+        layout.setContentsMargins(TOKENS["page_margin"], TOKENS["page_top"], TOKENS["page_margin"], TOKENS["page_top"])
         layout.setSpacing(TOKENS["space_6"])
         layout.addWidget(self._create_vpn_strip())
         top = QHBoxLayout()
         top.setSpacing(TOKENS["space_12"])
         self.verdict_label = QLabel("Đang chờ dữ liệu...")
-        self.verdict_label.setStyleSheet(badge_stylesheet("pending"))
+        self.verdict_label.setStyleSheet(badge_stylesheet("pending", compact=True))
         top.addWidget(self.verdict_label, 0, Qt.AlignTop)
         self.diagnosis_text = QLabel("Chưa có kết quả chẩn đoán.")
         self.diagnosis_text.setWordWrap(True)
@@ -737,7 +738,7 @@ class MainWindow(QMainWindow):
 
     def _init_report_tab(self) -> None:
         layout = QVBoxLayout(self.report_tab)
-        layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
+        layout.setContentsMargins(TOKENS["page_margin"], TOKENS["page_top"], TOKENS["page_margin"], TOKENS["page_top"])
         layout.setSpacing(TOKENS["space_8"])
         layout.addWidget(self._create_vpn_strip())
         dates = QHBoxLayout()
@@ -802,6 +803,9 @@ class MainWindow(QMainWindow):
     def _schedule_report_preview(self):
         self._preview_request += 1
         if self.tabs.currentWidget() is self.report_tab:
+            self.report_preview.empty.setText("Đang tải xem trước…")
+            self.report_preview.empty.show()
+            self.report_preview.content.hide()
             self._preview_timer.start(150)
 
     def _load_report_preview(self):
@@ -1008,7 +1012,7 @@ class MainWindow(QMainWindow):
         tone = "success" if verdict == "ok" else (
             "danger" if verdict in {"home_issue", "isp_issue", "internet_issue"} else "pending"
         )
-        self.verdict_label.setStyleSheet(badge_stylesheet(tone))
+        self.verdict_label.setStyleSheet(badge_stylesheet(tone, compact=True))
         self.diagnosis_text.setText(latest.text if latest else
                                     "Chưa có kết luận từ bộ chẩn đoán trong phiên hiện tại.")
 
@@ -1065,7 +1069,7 @@ class MainWindow(QMainWindow):
                 previous = sample
             valid = [value for value in yy if math.isfinite(value)]
             valid_rtts.extend(valid)
-            tooltip_lines.append(f"{label}: {fmt_ms(valid[-1] if valid else None)}")
+            tooltip_lines.append(f"{label}: {fmt_ms(yy[-1] if yy else None)}")
             self._curves[target].setData(xx, yy, connect="finite")
             self._loss_curves[target].setData(xx, loss_y, connect="finite")
         self.diagnosis_plot.update_rtt_scale(valid_rtts)
@@ -1103,6 +1107,9 @@ class MainWindow(QMainWindow):
                 self.trace_panel.set_history(read_route_history(self.backend.get_alert_context().get("network_id")))
             except Exception as exc:
                 self.trace_panel.status.setText(f"Không đọc được lịch sử: {exc}")
+        if hasattr(self, "_preview_timer"):
+            self.report_preview.set_data({"pings": {}, "diagnoses": [], "routes": []})
+            self._schedule_report_preview()
         self.refresh_alerts()
         if hasattr(self, "diagnosis_plot"):
             self.refresh_diagnosis()
@@ -1263,7 +1270,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Lỗi xuất báo cáo", str(exc))
 
     def _is_initial_scan_pending(self):
-        return (self.backend.get_connection_status().get("connected", False)
+        return (self.backend.get_connection_status().get("connected") is not False
                 and self.backend.get_alert_context().get("mode") != "history"
                 and not self._initial_scan_complete)
 
@@ -1438,7 +1445,7 @@ class MainWindow(QMainWindow):
             values = dict(DEFAULTS)
         dialog = QDialog(self)
         dialog.setWindowTitle("Cài đặt - có hiệu lực sau khi mở lại")
-        dialog.resize(640, 600)
+        dialog.resize(TOKENS["settings_dialog_width"], TOKENS["settings_dialog_height"])
         layout = QVBoxLayout(dialog)
         from core import network_mode
         label = QLabel("Chọn card/dải quét và điều chỉnh ngưỡng theo mạng của bạn. Thay đổi có hiệu lực khi mở lại NetGuard. " +
@@ -1459,6 +1466,8 @@ class MainWindow(QMainWindow):
             editor = QSpinBox() if integer else QDoubleSpinBox()
             editor.setRange(low, high)
             editor.setValue(values[key])
+            if key.endswith("_rtt_ms"):
+                editor.setDecimals(1)
             editors[key] = editor
             form.addRow(title, editor)
         for key, title, hint in (

@@ -5,9 +5,9 @@ from ui.theme import TOKENS
 
 
 def alert_presentation(alert):
-    message = alert.message.removeprefix("scan:").strip()
+    message = alert.message.split(":", 1)[1].strip() if alert.message.casefold().startswith("scan:") else alert.message
     operational = alert.kind.startswith("service:") or alert.kind in {"scan_cancelled", "connection_changed"}
-    operational = operational or alert.message.lower().startswith("scan:") or "đã hủy quét" in message.casefold()
+    operational = operational or alert.message.lower().startswith("scan:") or any(text in message.casefold() for text in ("đã hủy quét", "phiên kết nối đã thay đổi", "phiên kết nối thay đổi"))
     tone = "info" if operational else "danger" if alert.level == "danger" else "warning" if alert.level == "warning" else "info"
     return {"info": "Thông tin", "warning": "Cảnh báo", "danger": "Nghiêm trọng"}[tone], tone, message
 

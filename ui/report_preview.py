@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget, QTableWidgetItem, QH
 from core.network_context import network_scope
 from db import repository
 from ui.diagnostic_tools import TraceTable
+from ui.history_views import read_route_range
 from ui.formatting import fmt_ms, verdict_label
 from ui.theme import LightTable, TOKENS
 
@@ -27,7 +28,7 @@ def read_preview(network, start, end):
         return {"pings": {}, "diagnoses": [], "routes": []}
     with network_scope(network):
         return {"pings": {target: read_ping_range(target, start, end) for target in ("router", "isp", "external")},
-                "diagnoses": repository.get_diagnoses(start, end), "routes": repository.get_routes(start, end)}
+                "diagnoses": repository.get_diagnoses(start, end), "routes": read_route_range(start, end)}
 
 
 class PreviewSignals(QObject):

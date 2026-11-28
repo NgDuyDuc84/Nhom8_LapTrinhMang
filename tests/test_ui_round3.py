@@ -4,7 +4,10 @@ from pathlib import Path
 
 import pytest
 from unittest.mock import Mock
-from PySide6.QtWidgets import QDialog, QMessageBox, QPushButton
+from PySide6.QtCore import Qt, QPoint
+from PySide6.QtTest import QTest
+import time
+from PySide6.QtWidgets import QDialog, QMessageBox, QPushButton, QTableWidget
 
 from tests.test_ui_layout import layout_ui as layout_ui
 from ui.device_columns import DeviceColumn as Col
@@ -12,7 +15,7 @@ from ui.formatting import fmt_ms
 from models import Hop, Diagnosis, Alert, PingResult, now
 from db import repository
 from datetime import timedelta
-from ui.report_preview import read_preview
+from ui.report_preview import read_preview, read_ping_range
 from ui.alert_widgets import alert_presentation
 
 
@@ -68,6 +71,9 @@ def test_round3_capture(layout_ui):
         for index, name in enumerate(("thiet_bi", "canh_bao", "chan_doan", "bao_cao")):
             ui.tabs.setCurrentIndex(index)
             app.processEvents()
+            if index == 3 and int(step) >= 5:
+                QTest.qWait(250)
+                app.processEvents()
             assert ui.size().width() == width and ui.size().height() == height
             assert ui.grab().save(str(folder / f"step{step}_dot3_{name}_{width}x{height}.png"))
             if int(step) >= 3 and index == 0:
@@ -75,6 +81,26 @@ def test_round3_capture(layout_ui):
                 app.processEvents()
                 assert ui.grab().save(str(folder / f"step{step}_dot3_chi_tiet_{width}x{height}.png"))
                 ui._toggle_device_details(next(iter(ui._device_rows)))
+
+            if step == "6" and index == 2:
+                ui.on_traceroute_finished([Hop(1, "192.168.1.1", 4.26), Hop(2), Hop(3, "1.1.1.1", 28.68, True)])
+                ui.chart_tabs.setCurrentIndex(2)
+                app.processEvents()
+                assert ui.grab().save(str(folder / f"step6_dot3_traceroute_{width}x{height}.png"))
+                ui.on_wifi_finished("Đã quét AP; RSSI là ước lượng.\nNetGuard LAN - 2.4GHz - kênh 6 - -65 dBm (ước lượng)\nGợi ý 2.4 GHz: 11. Ước lượng theo tín hiệu AP.")
+                ui.chart_tabs.setCurrentIndex(3)
+                app.processEvents()
+                assert ui.grab().save(str(folder / f"step6_dot3_wifi_{width}x{height}.png"))
+                ui.chart_tabs.setCurrentIndex(0)
+
+    if step == "6":
+        ui.tabs.setCurrentIndex(0)
+        backend._scan_progress = {"network": "192.168.1.0/24", "total_hosts": 254,
+                                  "completed_hosts": 128, "batch_hosts": 128, "sweep_complete": False}
+        ui._initial_scan_complete = False
+        ui.on_scan_progress_changed(backend.get_scan_progress())
+        app.processEvents()
+        assert ui.grab().save(str(folder / "step6_dot3_dang_quet_1000x640.png"))
 
 
 def test_tools_are_rehomed_without_automatic_navigation(layout_ui, monkeypatch):
@@ -199,3 +225,54 @@ def test_report_preview_reads_selected_range_and_quick_dates(layout_ui):
     assert ui.cancel_export_btn.isHidden()
     with pytest.raises(ValueError):
         read_preview("legacy", stamp - timedelta(days=32), now())
+
+
+def test_shared_margins_left_headers_and_small_window_capacity(layout_ui):
+    app, backend, ui = layout_ui
+    ui.resize(1000, 640)
+    ui.show()
+    for index in range(4):
+        ui.tabs.setCurrentIndex(index)
+        app.processEvents()
+        page = ui.tabs.widget(index)
+        margins = page.layout().contentsMargins()
+        assert (margins.left(), margins.right(), margins.top()) == (24, 24, 16)
+        assert ui.size().width() == 1000 and ui.size().height() == 640
+        assert ui.settings_button.mapTo(ui, QPoint(0, 0)).y() < 64
+        for table in page.findChildren(QTableWidget):
+            assert table.horizontalHeader().defaultAlignment() & Qt.AlignLeft
+        if index == 0:
+            assert ui.device_table.viewport().height() >= 5 * ui.device_table.rowHeight(0)
+            assert ui.device_footer.geometry().bottom() <= page.height()
+        if index == 2:
+            assert ui.diagnosis_plot.height() >= 240
+            assert ui.diagnosis_plot.mapTo(page, QPoint(0, ui.diagnosis_plot.height())).y() <= page.height()
+
+
+def test_report_worker_updates_only_current_request(layout_ui):
+    app, backend, ui = layout_ui
+    repository.add_ping(PingResult("router", 7.26, 0, now() - timedelta(seconds=5)))
+    ui.tabs.setCurrentIndex(3)
+    ui._preview_timer.stop()
+    ui._load_report_preview()
+    deadline = time.monotonic() + 3
+    while (ui.report_preview.summary.item(0, 1) is None
+           or ui.report_preview.summary.item(0, 1).text() != "7.3") and time.monotonic() < deadline:
+        QTest.qWait(10)
+    assert ui.report_preview.summary.item(0, 1).text() == "7.3"
+    previous = ui._preview_request
+    ui._preview_request += 1
+    ui._on_report_preview(previous, {"error": "Kết quả cũ"})
+    assert ui.report_preview.empty.text() != "Kết quả cũ"
+    assert ui.tabs.currentIndex() == 3
+
+
+def test_preview_splits_read_ranges_instead_of_truncating_samples(monkeypatch):
+    begin = now() - timedelta(seconds=20001)
+    samples = [PingResult("router", 2, 0, begin + timedelta(seconds=index)) for index in range(20001)]
+    def read(target, start, end, limit):
+        return [sample for sample in samples if start <= sample.ts <= end][-limit:]
+    monkeypatch.setattr(repository, "get_pings", read)
+    rows = read_ping_range("router", begin, begin + timedelta(seconds=20001))
+    assert len(rows) == 20001
+    assert len({row.ts for row in rows}) == 20001
