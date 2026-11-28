@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 from unittest.mock import Mock
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QMessageBox, QPushButton
 
 from tests.test_ui_layout import layout_ui as layout_ui
@@ -55,6 +54,11 @@ def test_round3_capture(layout_ui):
             app.processEvents()
             assert ui.size().width() == width and ui.size().height() == height
             assert ui.grab().save(str(folder / f"step{step}_dot3_{name}_{width}x{height}.png"))
+            if int(step) >= 3 and index == 0:
+                ui._toggle_device_details(next(iter(ui._device_rows)))
+                app.processEvents()
+                assert ui.grab().save(str(folder / f"step{step}_dot3_chi_tiet_{width}x{height}.png"))
+                ui._toggle_device_details(next(iter(ui._device_rows)))
 
 
 def test_tools_are_rehomed_without_automatic_navigation(layout_ui, monkeypatch):
@@ -82,3 +86,30 @@ def test_tools_are_rehomed_without_automatic_navigation(layout_ui, monkeypatch):
     ui._toggle_device_details(next(iter(ui._device_rows)))
     assert ui._device_detail_widget.presence_strip.states == [None] * 24
     assert ui._device_detail_widget.gateway_area.isHidden()
+
+
+def test_device_filters_search_before_pagination_without_changing_totals(layout_ui):
+    app, backend, ui = layout_ui
+    devices = backend.list_devices()
+    backend.get_device_status = Mock(side_effect=lambda d: "Online" if d.mac in (devices[0].mac, devices[1].mac)
+                                     else "Chưa xác minh trong phiên" if d.mac == devices[2].mac else "Offline")
+    ui.refresh_devices()
+    ui._stat_cards["online"].click()
+    assert len(ui._device_rows) == 2
+    assert ui._stat_values["total"].text() == "8"
+    ui._device_page_size = 1
+    ui.refresh_devices()
+    assert len(ui._device_rows) == 1
+    ui.change_device_page(1)
+    assert list(ui._device_rows) == [devices[1].mac]
+    ui.device_search.setText("desktop-3")
+    assert not ui._device_rows
+    ui._stat_cards["pending"].click()
+    assert list(ui._device_rows) == [devices[2].mac]
+    assert "Tổng 8" in ui.device_page_label.text()
+    ui._toggle_device_details(devices[2].mac)
+    ui.resize(1280, 720)
+    ui.show()
+    app.processEvents()
+    assert ui._device_detail_widget.height() <= 260
+    assert len({row.x() for row in ui._device_detail_widget._row_widgets.values()}) == 2

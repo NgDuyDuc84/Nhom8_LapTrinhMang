@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt, QTimer, Signal, QRect
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QFrame, QHBoxLayout, QLabel, QPushButton,
-    QSizePolicy, QVBoxLayout, QHeaderView, QPlainTextEdit, QWidget,
+    QSizePolicy, QVBoxLayout, QHeaderView, QPlainTextEdit, QWidget, QGridLayout,
 )
 
 from extras.device_identity import device_title, manufacturer_label
@@ -73,18 +73,22 @@ class DeviceDetailsWidget(QFrame):
         super().__init__(parent)
         self.setObjectName("deviceDetails")
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self._rows = {}
+        self._rows, self._row_widgets = {}, {}
         self._fields = []
-        self._row_widgets = {}
         self._fitting_rows = False
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"])
-        outer.setSpacing(TOKENS["space_0"])
-        self._layout = QVBoxLayout()
-        outer.addLayout(self._layout)
+        self._outer = QVBoxLayout(self)
+        self._outer.setContentsMargins(TOKENS["space_8"], TOKENS["space_4"], TOKENS["space_8"], TOKENS["space_4"])
+        self._outer.setSpacing(TOKENS["space_4"])
+        self._grid = QGridLayout()
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(TOKENS["space_16"])
+        self._grid.setVerticalSpacing(0)
+        self._grid.setColumnStretch(0, 1)
+        self._grid.setColumnStretch(1, 1)
+        self._outer.addLayout(self._grid)
         self.history_area = QWidget()
         history = QHBoxLayout(self.history_area)
-        history.setContentsMargins(TOKENS["space_14"], TOKENS["space_4"], TOKENS["space_14"], TOKENS["space_4"])
+        history.setContentsMargins(0, 0, 0, 0)
         history.addWidget(QLabel("Lịch sử 24 giờ"))
         self.presence_strip = PresenceStrip()
         history.addWidget(self.presence_strip, 1)
@@ -92,128 +96,131 @@ class DeviceDetailsWidget(QFrame):
         detail.setObjectName("detailCopy")
         detail.clicked.connect(self.history_requested.emit)
         history.addWidget(detail)
-        outer.addWidget(self.history_area)
+        self._outer.addWidget(self.history_area)
+        self.note_area = QFrame()
+        self.note_area.setObjectName("detailRow")
+        note_line = QHBoxLayout(self.note_area)
+        note_line.setContentsMargins(0, TOKENS["space_4"], 0, TOKENS["space_4"])
+        caption = QLabel("Ghi chú")
+        caption.setFixedWidth(TOKENS["detail_compact_caption_width"])
+        note_line.addWidget(caption)
+        self.note = QPlainTextEdit()
+        self.note.setObjectName("detailNote")
+        self.note.setReadOnly(True)
+        self.note.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.note.document().setDocumentMargin(0)
+        note_line.addWidget(self.note, 1)
+        edit = QPushButton("Sửa ghi chú")
+        edit.setObjectName("detailCopy")
+        edit.clicked.connect(self.edit_note_requested.emit)
+        note_line.addWidget(edit)
+        self._outer.addWidget(self.note_area)
         self.gateway_area = QWidget()
         gateway = QHBoxLayout(self.gateway_area)
+        gateway.setContentsMargins(0, 0, 0, 0)
         self.gateway_notice = QLabel()
         self.gateway_notice.setObjectName("subtitle")
         gateway.addWidget(self.gateway_notice, 1)
         self.gateway_button = QPushButton("Đặt làm MAC mốc")
+        self.gateway_button.setObjectName("detailCopy")
         self.gateway_button.clicked.connect(self.gateway_requested.emit)
         gateway.addWidget(self.gateway_button)
-        outer.addWidget(self.gateway_area)
+        self._outer.addWidget(self.gateway_area)
         self.gateway_area.hide()
-        self._layout.setContentsMargins(TOKENS["space_14"], TOKENS["space_4"], TOKENS["space_14"], TOKENS["space_4"])
-        self._layout.setSpacing(TOKENS["space_0"])
-        self._layout.setAlignment(Qt.AlignTop)
         self.update_device(device)
 
     def update_device(self, device):
         fields = detail_fields(device)
-        if [key for key, _ in fields] != [key for key, _ in self._fields]:
-            while self._layout.count():
-                previous = self._layout.takeAt(0).widget()
-                previous.hide()
-                previous.deleteLater()
+        regular = [(key, value) for key, value in fields if key != "Ghi chú"]
+        if [key for key, _ in regular] != [key for key in self._rows if key != "Ghi chú"]:
+            while self._grid.count():
+                old = self._grid.takeAt(0).widget()
+                old.hide()
+                old.deleteLater()
             self._rows.clear()
             self._row_widgets.clear()
-            for index, (key, _) in enumerate(fields):
+            positions = [0, 0]
+            for key, text in regular:
+                column = 0 if key in ("Địa chỉ IP", "Địa chỉ MAC (Physical address)") else 1
                 row = QFrame()
-                row.setObjectName("detailFirstRow" if index == 0 else "detailRow")
+                row.setObjectName("detailRow")
                 line = QHBoxLayout(row)
-                line.setContentsMargins(TOKENS["space_0"], TOKENS["detail_row_padding"], TOKENS["space_0"], TOKENS["detail_row_padding"])
-                line.setSpacing(TOKENS["space_16"])
-                caption = QLabel(key)
-                caption.setObjectName("detailCaption")
-                caption.setFixedWidth(TOKENS["detail_caption_width"])
-                button = None
-                if key == "Ghi chú":
-                    value = QPlainTextEdit()
-                    value.setObjectName("detailNote")
-                    value.setReadOnly(True)
-                    value.setLineWrapMode(QPlainTextEdit.WidgetWidth)
-                    value.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-                    value.document().setDocumentMargin(TOKENS["space_0"])
-                    value.setMinimumHeight(TOKENS["space_0"])
-                    value.setMaximumHeight(TOKENS["note_max_height"])
-                    edit = QPushButton("Sửa ghi chú")
-                    edit.setObjectName("detailCopy")
-                    edit.clicked.connect(self.edit_note_requested.emit)
-                    action = edit
-                else:
-                    value = QLabel()
-                    value.setObjectName("detailValue")
-                    value.setTextFormat(Qt.PlainText)
-                    value.setTextInteractionFlags(Qt.TextSelectableByMouse)
-                    value.setWordWrap(True)
-                    if key in ("Địa chỉ IP", "Địa chỉ MAC (Physical address)"):
-                        button = QPushButton("Sao chép")
-                        button.setObjectName("detailCopy")
-                        button.setAccessibleName(f"Sao chép {key}")
-                        timer = QTimer(button)
-                        timer.setSingleShot(True)
-                        timer.timeout.connect(lambda b=button: b.setText("Sao chép"))
-                        button.clicked.connect(lambda checked=False, v=value, b=button, t=timer: self._copy(v, b, t))
-                        action = button
-                    else:
-                        action = QWidget()
-                value.setMinimumWidth(TOKENS["space_0"])
-                value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
-                action.setFixedWidth(TOKENS["detail_action_width"])
+                line.setContentsMargins(0, TOKENS["space_4"], 0, TOKENS["space_4"])
+                line.setSpacing(TOKENS["space_8"])
+                caption = QLabel(key.replace(" (Physical address)", ""))
+                caption.setFixedWidth(TOKENS["detail_compact_caption_width"])
+                value = QLabel()
+                value.setObjectName("detailValue")
+                value.setTextFormat(Qt.PlainText)
+                value.setWordWrap(False)
+                value.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 line.addWidget(caption)
                 line.addWidget(value, 1)
-                line.addWidget(action, 0, Qt.AlignVCenter)
-                self._row_widgets[key] = row
-                self._layout.addWidget(row)
+                button = None
+                if column == 0:
+                    button = QPushButton("Sao chép")
+                    button.setObjectName("detailCopy")
+                    button.setAccessibleName(f"Sao chép {key}")
+                    timer = QTimer(button)
+                    timer.setSingleShot(True)
+                    timer.timeout.connect(lambda b=button: b.setText("Sao chép"))
+                    button.clicked.connect(lambda checked=False, v=value, b=button, t=timer: self._copy(v, b, t))
+                    line.addWidget(button)
+                self._grid.addWidget(row, positions[column], column)
+                positions[column] += 1
                 row.show()
                 self._rows[key] = (value, button)
-        for key, text in fields:
-            value, _ = self._rows[key]
-            if key == "Ghi chú":
-                if value.toPlainText() != text:
-                    position = value.verticalScrollBar().value()
-                    value.setPlainText(text)
-                    value.verticalScrollBar().setValue(position)
-                empty = not bool(device.note)
-                if value.property("empty") != empty:
-                    value.setProperty("empty", empty)
-                    value.style().unpolish(value)
-                    value.style().polish(value)
-            else:
-                value.setText(text)
-            value.setToolTip(text)
+                self._row_widgets[key] = row
+        for key, text in regular:
+            self._rows[key][0].setProperty("fullText", text)
+            self._rows[key][0].setText(text)
+            self._rows[key][0].setToolTip(text)
+        note_text = device.note or "Chưa có ghi chú"
+        if self.note.toPlainText() != note_text:
+            position = self.note.verticalScrollBar().value()
+            self.note.setPlainText(note_text)
+            self.note.verticalScrollBar().setValue(position)
+        self.note.setProperty("empty", not bool(device.note))
+        self.note.style().unpolish(self.note)
+        self.note.style().polish(self.note)
+        self._rows["Ghi chú"] = (self.note, None)
         self._fields = fields
         self._fit_row_heights()
-        self._layout.activate()
 
     def update_context(self, events, is_gateway):
         self.presence_strip.update_events(events)
         self.gateway_area.setVisible(is_gateway)
+        self._fit_row_heights()
 
     def _fit_row_heights(self):
-        if self._fitting_rows or not self._rows:
+        if self._fitting_rows:
             return
         self._fitting_rows = True
         try:
-            height = TOKENS["detail_row_height"]
-            padding = 2 * TOKENS["detail_row_padding"] + TOKENS["space_1"]
+            changed = False
             for key, (value, _) in self._rows.items():
-                if key == "Ghi chú":
-                    continue
-                bounds = value.fontMetrics().boundingRect(
-                    QRect(0, 0, max(1, value.width()), 100000), Qt.TextWordWrap, value.text())
-                height = max(height, bounds.height() + padding)
-            changed = any(row.height() != height for row in self._row_widgets.values())
+                if key != "Ghi chú":
+                    full = value.property("fullText") or value.text()
+                    value.setText(value.fontMetrics().elidedText(full, Qt.ElideRight, max(1, value.width())))
             for row in self._row_widgets.values():
-                row.setFixedHeight(height)
-            note, _ = self._rows["Ghi chú"]
-            # Căn giữa ghi chú một dòng; ghi chú dài cuộn trong cùng chiều cao hàng.
-            bounds = note.fontMetrics().boundingRect(
-                QRect(0, 0, max(1, note.viewport().width()), 100000), Qt.TextWordWrap, note.toPlainText())
-            inset = max(0, (height - padding - note.fontMetrics().height()) // 2) if bounds.height() <= note.fontMetrics().height() else 0
-            note.setViewportMargins(0, inset, 0, 0)
-            self._layout.invalidate()
-            self._layout.activate()
+                if row.height() != TOKENS["compact_detail_row_height"]:
+                    row.setFixedHeight(TOKENS["compact_detail_row_height"])
+                    changed = True
+            count = max(sum(key in ("Địa chỉ IP", "Địa chỉ MAC (Physical address)") for key in self._row_widgets),
+                        sum(key not in ("Địa chỉ IP", "Địa chỉ MAC (Physical address)") for key in self._row_widgets))
+            base = count * TOKENS["compact_detail_row_height"] + TOKENS["detail_extra_height"]
+            if not self.gateway_area.isHidden():
+                base += TOKENS["compact_detail_row_height"]
+            maximum = max(TOKENS["note_min_height"], TOKENS["expander_max_height"] - base)
+            needed = self.note.fontMetrics().boundingRect(QRect(0, 0, max(1, self.note.viewport().width()), 100000),
+                                                         Qt.TextWordWrap, self.note.toPlainText()).height() + TOKENS["space_8"]
+            height = min(TOKENS["note_max_height"], maximum, max(TOKENS["note_min_height"], needed))
+            if self.note.height() != height:
+                self.note.setFixedHeight(height)
+                changed = True
+            self._outer.invalidate()
+            self._outer.activate()
             if changed:
                 self.height_changed.emit()
         finally:
@@ -225,6 +232,6 @@ class DeviceDetailsWidget(QFrame):
 
     @staticmethod
     def _copy(value, button, timer):
-        QApplication.clipboard().setText(value.text())
+        QApplication.clipboard().setText(value.property("fullText") or value.text())
         button.setText("Đã chép")
         timer.start(1500)

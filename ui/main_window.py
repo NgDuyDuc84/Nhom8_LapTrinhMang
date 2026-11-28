@@ -155,6 +155,8 @@ class MainWindow(QMainWindow):
         self._display_alert_context = None
         self._device_offset = 0
         self._device_page_size = 250
+        self._device_filter = None
+        self._stat_cards = {}
         self._device_timer = QTimer(self)
         self._device_timer.setSingleShot(True)
         self._device_timer.timeout.connect(self.refresh_devices)
@@ -259,19 +261,25 @@ class MainWindow(QMainWindow):
             ("pending", "Chưa thấy trong phiên", BADGES["pending"][1]),
             ("untrusted", "Chưa tin cậy", BADGES["warning"][1]),
         ):
-            card = QFrame()
+            card = QPushButton()
             card.setObjectName("statCard")
+            card.setCheckable(True)
+            card.clicked.connect(lambda checked, key=key: self._filter_stat_card(key, checked))
+            self._stat_cards[key] = card
             card.setFixedHeight(TOKENS["stat_height"])
-            card_layout = QVBoxLayout(card)
+            card_layout = QHBoxLayout(card)
             card_layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_6"], TOKENS["space_16"], TOKENS["space_6"])
             card_layout.setSpacing(TOKENS["space_2"])
-            caption = QLabel(f'<span style="color:{color}">●</span>  {label}')
+            caption = QLabel(label)
             caption.setObjectName("statCaption")
             value = QLabel("0")
             value.setObjectName("statValue")
             self._stat_values[key] = value
-            card_layout.addWidget(caption)
+            caption.setAttribute(Qt.WA_TransparentForMouseEvents)
+            value.setAttribute(Qt.WA_TransparentForMouseEvents)
+            value.setProperty("statTone", key)
             card_layout.addWidget(value)
+            card_layout.addWidget(caption, 1)
             shadow = QGraphicsDropShadowEffect(card)
             shadow.setBlurRadius(6)
             shadow.setOffset(0, 1)
@@ -417,6 +425,11 @@ class MainWindow(QMainWindow):
         self.csv_action = QPushButton("Xuất CSV")
         self.csv_action.clicked.connect(self.export_csv)
         options.insertWidget(4, self.csv_action)
+        self.device_search = QLineEdit()
+        self.device_search.setPlaceholderText("Tìm theo tên, IP, MAC…")
+        self.device_search.setMinimumWidth(TOKENS["search_min_width"])
+        self.device_search.textChanged.connect(self._search_devices)
+        options.addWidget(self.device_search)
         layout.addLayout(options)
         self.setup_banner = QFrame()
         self.setup_banner.setObjectName("setupNotice")
@@ -461,6 +474,28 @@ class MainWindow(QMainWindow):
         self.device_footer.setLayout(pages)
         pages.setContentsMargins(TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"])
         layout.addWidget(self.device_footer)
+
+    def _filter_stat_card(self, key, checked):
+        self._device_filter = key if checked else None
+        for card_key, card in self._stat_cards.items():
+            card.setChecked(card_key == self._device_filter)
+        self._device_offset = 0
+        self.refresh_devices()
+
+    def _search_devices(self):
+        self._device_offset = 0
+        self.refresh_devices()
+
+    def _matches_device_filter(self, device, status):
+        query = self.device_search.text().strip().casefold()
+        text = " ".join((device_title(device), device.name, device.hostname, device.ip, device.mac,
+                         device.vendor, device.manufacturer)).casefold()
+        if query and query not in text:
+            return False
+        return (self._device_filter in (None, "total")
+                or self._device_filter == "online" and status == "Online"
+                or self._device_filter == "pending" and status.startswith("Chưa xác minh")
+                or self._device_filter == "untrusted" and not device.trusted)
 
     def _update_device_selection_actions(self) -> None:
         rows = {index.row() for index in self.device_table.selectedIndexes()
@@ -730,17 +765,22 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self.statusBar().showMessage(f"Không tải được thiết bị: {exc}", 15000)
             return
+        all_devices, all_statuses = devices, statuses
+        visible = [(device, status) for device, status in zip(devices, statuses) if self._matches_device_filter(device, status)]
+        devices, statuses = [pair[0] for pair in visible], [pair[1] for pair in visible]
         self._display_connection = self.backend.get_connection_status()
         scroll = self.device_table.verticalScrollBar().value()
         self._refreshing = True
         self.device_table.setUpdatesEnabled(False)
         try:
-            self._device_cache = {d.mac: d for d in devices}
+            self._device_cache = {d.mac: d for d in all_devices}
             self._device_offset = min(self._device_offset, max(0, (len(devices)-1)//self._device_page_size)*self._device_page_size)
             start, end = self._device_offset, self._device_offset + self._device_page_size
             page_devices, page_statuses = devices[start:end], statuses[start:end]
             page_macs = {device.mac for device in page_devices}
             self.device_page_label.setText(f"Hiện {start+1 if devices else 0}–{min(end, len(devices))} / {len(devices)} thiết bị đã biết")
+            if self._device_filter or self.device_search.text().strip():
+                self.device_page_label.setText(f"Hiện {start+1 if devices else 0}–{min(end, len(devices))} / {len(devices)} thiết bị khớp · Tổng {len(all_devices)} đã biết")
             self.device_previous.setEnabled(start > 0)
             self.device_next.setEnabled(end < len(devices))
             if self._expanded_device_mac not in page_macs:
@@ -750,9 +790,9 @@ class MainWindow(QMainWindow):
                 if item and item.data(Qt.UserRole) and item.data(Qt.UserRole) not in page_macs:
                     self.device_table.removeRow(row)
             self._reindex_device_rows()
-            for key, value in {"total": len(devices), "online": statuses.count("Online"),
-                               "pending": sum(v.startswith("Chưa xác minh") for v in statuses),
-                               "untrusted": sum(not d.trusted for d in devices)}.items():
+            for key, value in {"total": len(all_devices), "online": all_statuses.count("Online"),
+                               "pending": sum(v.startswith("Chưa xác minh") for v in all_statuses),
+                               "untrusted": sum(not d.trusted for d in all_devices)}.items():
                 pending_scan = self._is_initial_scan_pending() and key in ("online", "pending")
                 self._stat_values[key].setText("…" if pending_scan else str(value))
             for device, status in zip(page_devices, page_statuses):
