@@ -29,7 +29,7 @@ TOKENS = {
     "selection": "#E0ECFF", "disabled": "#F1F5F9", "accent_hover": "#1D4ED8",
     "accent_pressed": "#1E40AF", "divider": "#EDF0F5", "header": "#F1F4F9",
     "scrollbar": "#CBD5E1", "warning_border": "#FDE68A",
-    "success_text": BADGES["success"][1], "danger_text": BADGES["danger"][1],
+    "danger_background": BADGES["danger"][0], "success_text": BADGES["success"][1], "danger_text": BADGES["danger"][1],
     "warning_background": BADGES["pending"][0], "warning_text": BADGES["pending"][1],
     "shadow": "#0F0F172A", "legend_surface": "#E6FFFFFF",
     "font_family": "Segoe UI", "font_base": 13, "font_brand": 19,
@@ -39,6 +39,8 @@ TOKENS = {
     "window_width": 1024, "window_height": 672,
     "window_min_width": 1000, "window_min_height": 640, "header_height": 64,
     "logo_gap": 32, "device_row_height": 56, "device_header_height": 44,
+    "alert_content_inset": 64, "alert_row_extra_height": 52, "alert_min_height": 80, "report_date_width": 220,
+    "report_summary_height": 140, "report_route_height": 130,
     "tool_row_height": 32,
     "plot_min_height": 240, "plot_grid_alpha": .15, "chart_tab_height": 28,
     "measurement_row_height": 28, "measurement_header_height": 30,
@@ -143,6 +145,14 @@ QLabel#vpnStrip { background: ${warning_background}; color: ${warning_text};
     border: 1px solid ${warning_border}; border-radius: ${radius_banner}px;
     font-size: ${font_caption}px; padding: ${space_4}px ${space_12}px; }
 QLabel#identityEvidence { color: ${secondary}; padding: ${space_8}px ${space_0}px; }
+QListWidget#alertList::item { padding: 0; margin: ${space_4}px 0; }
+QFrame#alertRow { background: ${surface}; border: none; }
+QFrame#alertRow[selected="true"] { background: ${selection}; }
+QLabel#alertSeverity { border-radius: ${radius_small}px; padding: ${space_2}px ${space_6}px; font-size: ${font_caption}px; }
+QLabel#alertSeverity[tone="info"] { background: ${disabled}; color: ${secondary}; }
+QLabel#alertSeverity[tone="warning"] { background: ${warning_background}; color: ${warning_text}; }
+QLabel#alertSeverity[tone="danger"] { background: ${danger_background}; color: ${danger_text}; }
+QLabel#emptyState { color: ${secondary}; }
 QLabel#plotEmpty { color: ${secondary}; background: transparent; }
 QLabel#diagnosisText { font-size: ${font_diagnosis}px; color: ${value}; padding: ${space_2}px; }
 QFrame#deviceDetails { background: ${surface}; border: 1px solid ${border}; border-radius: ${radius_card}px; }

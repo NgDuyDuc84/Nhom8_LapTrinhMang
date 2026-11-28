@@ -16,7 +16,7 @@ from html import escape
 from pathlib import Path
 import math
 
-from PySide6.QtCore import QDateTime, Qt, Slot, QTimer, QTimeZone
+from PySide6.QtCore import QDateTime, Qt, Slot, QTimer, QTimeZone, QThreadPool
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -48,7 +48,6 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QTabWidget,
     QHeaderView,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -56,6 +55,8 @@ from PySide6.QtWidgets import (
 from ui.formatting import fmt_ms, device_status_label, verdict_label
 from ui.diagnostic_tools import TracePanel, WifiPanel
 from ui.history_views import read_route_history
+from ui.alert_widgets import AlertRow, alert_presentation
+from ui.report_preview import PreviewJob, ReportPreview, ReportStatus
 from ui.device_columns import DeviceColumn as Col
 from ui.device_details import DeviceTable, DeviceDetailsWidget
 from ui.theme import ATTENTION_ROLE, NOTE_ROLE, BADGES, CHART_COLORS, TOKENS, HeaderTabs, LightTable, apply_light_theme, badge_stylesheet
@@ -353,6 +354,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, "overview_scroll"):
             # Cuộn riêng Tổng quan; luôn chừa chỗ cho bảng và phân trang.
             self.overview_scroll.setFixedHeight(min(TOKENS["overview_max_height"], TOKENS["overview_min_height"] + max(0, self.height() - TOKENS["overview_height_base"])))
+        if hasattr(self, "alert_list"):
+            self._resize_alert_rows()
+            QTimer.singleShot(0, self._resize_alert_rows)
 
     def _connect_backend_signals(self) -> None:
         self.backend.device_updated.connect(self.on_device_updated)
@@ -642,30 +646,38 @@ class MainWindow(QMainWindow):
     def _init_alerts_tab(self) -> None:
         layout = QVBoxLayout(self.alerts_tab)
         layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
-        self.alert_scope_label = QLabel()
-        self.alert_scope_label.setTextFormat(Qt.PlainText)
-        self.alert_scope_label.setWordWrap(True)
-        layout.addWidget(self.alert_scope_label)
-        self.alert_banner = QLabel("Chưa có cảnh báo mới.")
-        self.alert_banner.setWordWrap(True)
-        self.alert_banner.setStyleSheet(badge_stylesheet("success"))
-        layout.addWidget(self.alert_banner)
         filters = QHBoxLayout()
         self.alert_search = QLineEdit()
         self.alert_search.setPlaceholderText("Tìm cảnh báo")
         self.alert_search.returnPressed.connect(lambda: self.change_alert_page(0, reset=True))
-        filters.addWidget(self.alert_search)
-        for label, callback in (("Trước", lambda: self.change_alert_page(-100)), ("Sau", lambda: self.change_alert_page(100)),
-                                ("Đánh dấu đã xử lý", self.acknowledge_selected_alert)):
-            button = QPushButton(label)
-            button.clicked.connect(callback)
-            filters.addWidget(button)
-        self._alert_offset = 0
+        filters.addWidget(self.alert_search, 1)
+        self.alert_scope_label = QLabel()
+        self.alert_scope_label.setObjectName("subtitle")
+        filters.addWidget(self.alert_scope_label)
+        self.acknowledge_alert_button = QPushButton("Đánh dấu đã xử lý")
+        self.acknowledge_alert_button.clicked.connect(self.acknowledge_selected_alert)
+        filters.addWidget(self.acknowledge_alert_button)
         layout.addLayout(filters)
+        self._alert_offset = 0
+        self.alert_banner = QLabel("Chưa có cảnh báo")
+        self.alert_banner.setObjectName("emptyState")
+        self.alert_banner.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.alert_banner)
         self.alert_list = QListWidget()
+        self.alert_list.setObjectName("alertList")
         self.alert_list.setWordWrap(True)
-        self.alert_list.setSpacing(TOKENS["space_4"])
-        layout.addWidget(self.alert_list)
+        self.alert_list.itemSelectionChanged.connect(self._sync_alert_selection)
+        layout.addWidget(self.alert_list, 1)
+        pages = QHBoxLayout()
+        self.alert_page_label = QLabel()
+        pages.addWidget(self.alert_page_label, 1)
+        previous = QPushButton("Trước")
+        previous.clicked.connect(lambda: self.change_alert_page(-100))
+        following = QPushButton("Sau")
+        following.clicked.connect(lambda: self.change_alert_page(100))
+        pages.addWidget(previous)
+        pages.addWidget(following)
+        layout.addLayout(pages)
 
     def _init_diagnosis_tab(self) -> None:
         layout = QVBoxLayout(self.diagnosis_tab)
@@ -726,36 +738,90 @@ class MainWindow(QMainWindow):
     def _init_report_tab(self) -> None:
         layout = QVBoxLayout(self.report_tab)
         layout.setContentsMargins(TOKENS["space_16"], TOKENS["space_8"], TOKENS["space_16"], TOKENS["space_10"])
-        layout.setSpacing(TOKENS["space_16"])
+        layout.setSpacing(TOKENS["space_8"])
         layout.addWidget(self._create_vpn_strip())
-        form = QFormLayout()
+        dates = QHBoxLayout()
         initial = QDateTime.fromString(now().isoformat(timespec="seconds") + "+07:00", Qt.ISODate)
         self.start_time = QDateTimeEdit(initial.addSecs(-3600))
         self.end_time = QDateTimeEdit(initial)
-        for editor in (self.start_time, self.end_time):
+        for name, editor in (("Từ:", self.start_time), ("Đến:", self.end_time)):
             editor.setTimeZone(QTimeZone(7*3600))
-        self.start_time.setDisplayFormat("dd/MM/yyyy HH:mm")
-        self.end_time.setDisplayFormat("dd/MM/yyyy HH:mm")
-        form.addRow("Từ (GMT+7):", self.start_time)
-        form.addRow("Đến (GMT+7):", self.end_time)
-        layout.addLayout(form)
-
-        buttons = QHBoxLayout()
+            editor.setDisplayFormat("dd/MM/yyyy HH:mm")
+            editor.setFixedWidth(TOKENS["report_date_width"])
+            dates.addWidget(QLabel(name))
+            dates.addWidget(editor)
+        dates.addStretch()
         self.export_btn = QPushButton("Xuất báo cáo PDF")
         self.export_btn.setProperty("primary", True)
         self.export_btn.clicked.connect(self.export_report)
-        buttons.addStretch()
-        buttons.addWidget(self.export_btn)
+        dates.addWidget(self.export_btn)
         self.cancel_export_btn = QPushButton("Hủy xuất")
         self.cancel_export_btn.setEnabled(False)
+        self.cancel_export_btn.hide()
         self.cancel_export_btn.clicked.connect(lambda: self.backend.cancel_report())
-        buttons.addWidget(self.cancel_export_btn)
-        layout.addLayout(buttons)
-
-        self.report_text = QTextEdit()
-        self.report_text.setReadOnly(True)
-        self.report_text.setPlaceholderText("Kết quả xuất báo cáo sẽ hiện ở đây.")
+        dates.addWidget(self.cancel_export_btn)
+        layout.addLayout(dates)
+        quick = QHBoxLayout()
+        for days, label in ((1, "24 giờ"), (7, "7 ngày"), (31, "31 ngày")):
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, days=days: self._set_report_days(days))
+            quick.addWidget(button)
+        quick.addStretch()
+        layout.addLayout(quick)
+        self.report_text = ReportStatus()
+        self.report_text.setObjectName("subtitle")
+        self.report_text.setWordWrap(True)
+        self.report_text.hide()
         layout.addWidget(self.report_text)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        self.report_preview = ReportPreview()
+        scroll.setWidget(self.report_preview)
+        layout.addWidget(scroll, 1)
+        self._preview_request = 0
+        self._preview_pool = QThreadPool(self)
+        self._preview_pool.setMaxThreadCount(1)
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.timeout.connect(self._load_report_preview)
+        for editor in (self.start_time, self.end_time):
+            editor.dateTimeChanged.connect(self._schedule_report_preview)
+        self.tabs.currentChanged.connect(lambda index: self._schedule_report_preview() if self.tabs.widget(index) is self.report_tab else None)
+
+    def _set_report_days(self, days):
+        end = QDateTime.fromString(now().isoformat(timespec="seconds") + "+07:00", Qt.ISODate)
+        self.start_time.blockSignals(True)
+        self.end_time.blockSignals(True)
+        self.end_time.setDateTime(end)
+        self.start_time.setDateTime(end.addDays(-days))
+        self.start_time.blockSignals(False)
+        self.end_time.blockSignals(False)
+        self._schedule_report_preview()
+
+    def _schedule_report_preview(self):
+        self._preview_request += 1
+        if self.tabs.currentWidget() is self.report_tab:
+            self._preview_timer.start(150)
+
+    def _load_report_preview(self):
+        self._preview_context = self.backend.get_alert_context()
+        job = PreviewJob(self._preview_request, self._preview_context.get("network_id"),
+                         self.start_time.dateTime().toPython(), self.end_time.dateTime().toPython())
+        job.signals.ready.connect(self._on_report_preview)
+        self._preview_job = job
+        self._preview_pool.start(job)
+
+    @Slot(int, object)
+    def _on_report_preview(self, request, data):
+        if request == self._preview_request and self._preview_context == self.backend.get_alert_context():
+            self.report_preview.set_data(data)
+
+    def closeEvent(self, event):
+        self._preview_timer.stop()
+        self._preview_request += 1
+        self._preview_pool.waitForDone(3000)
+        super().closeEvent(event)
 
     def schedule_devices(self):
         if not self._device_timer.isActive():
@@ -865,50 +931,56 @@ class MainWindow(QMainWindow):
             self.alert_search.clear()
             self.statusBar().clearMessage()
             self._display_alert_context = context
-        history = context["mode"] == "history"
-        self.alert_scope_label.setText(f"Đang xem lịch sử: {context['label']}" if history else
-                                       f"Cảnh báo mạng đang kết nối: {context['label']}" if context["network_id"] else
-                                       "Chưa xác định mạng đang theo dõi.")
-        if context["network_id"] is None:
-            self.alert_list.clear()
-            self.alert_banner.setText("Chưa có kết nối LAN hợp lệ. Để xem cảnh báo mạng cũ, chọn Công cụ → Xem hồ sơ mạng / lịch sử cũ.")
-            self.alert_banner.setStyleSheet(badge_stylesheet("pending"))
-            return
-        try:
-            alerts = self.backend.get_alerts(limit=100, offset=self._alert_offset, query=self.alert_search.text())
-        except Exception:
-            self.alert_banner.setText("Không tải được cảnh báo của hồ sơ đang chọn. Hãy thử lại.")
-            self.alert_banner.setStyleSheet(badge_stylesheet("warning"))
-            return
-        if context != self.backend.get_alert_context():
-            self.alert_list.clear()
-            self.alert_banner.setText("Hồ sơ mạng đang thay đổi; đang chờ cập nhật danh sách cảnh báo.")
-            self.alert_banner.setStyleSheet(badge_stylesheet("pending"))
-            return
         self.alert_list.clear()
-        if not alerts:
-            self.alert_banner.setText("Không có cảnh báo khớp tìm kiếm trong hồ sơ này." if self.alert_search.text() else
-                                     "Hồ sơ lịch sử này chưa có cảnh báo." if history else
-                                     "Mạng đang kết nối chưa có cảnh báo; trạng thái mạng xem ở tab Chẩn đoán.")
-            self.alert_banner.setStyleSheet(badge_stylesheet("success"))
+        alerts = []
+        error = ""
+        if context.get("network_id") is not None:
+            try:
+                alerts = self.backend.get_alerts(limit=100, offset=self._alert_offset, query=self.alert_search.text())
+            except Exception as exc:
+                error = f"Không tải được cảnh báo: {exc}"
+        if context != self.backend.get_alert_context():
             return
-
-        self.alert_banner.setText(f"Có {len(alerts)} cảnh báo gần nhất.")
-        self.alert_banner.setStyleSheet(badge_stylesheet(
-            "danger" if any(alert.level == "danger" for alert in alerts) else "warning"
-        ))
-
+        scope = ("Lịch sử: " if context.get("mode") == "history" else "") + (context.get("label") or "Chưa có kết nối")
+        self.alert_scope_label.setText(f"{len(alerts)} cảnh báo gần nhất · {scope}")
+        self.alert_scope_label.setToolTip(scope)
+        self.alert_banner.setText(error or "Chưa có cảnh báo")
+        self.alert_banner.setVisible(not alerts)
+        self.alert_list.setVisible(bool(alerts))
+        self.alert_page_label.setText(f"Hiện {self._alert_offset + 1 if alerts else 0}–{self._alert_offset + len(alerts)}")
         for alert in alerts:
-            item = QListWidgetItem(f"{alert.level.upper()}  ·  {alert.ts:%d/%m %H:%M:%S}\n{alert.message}")
+            level, _, message = alert_presentation(alert)
+            item = QListWidgetItem(f"{level} · {alert.ts:%d/%m %H:%M:%S}\n{message}" + (" · Đã xử lý" if alert.acknowledged else ""))
             item.setData(Qt.UserRole, alert.id)
             item.setData(Qt.UserRole + 1, context)
-            if alert.acknowledged:
-                item.setText("[Đã xử lý] " + item.text())
-            tone = "danger" if alert.level == "danger" else "warning" if alert.level == "warning" else "success"
-            background, foreground = BADGES[tone]
-            item.setForeground(QColor(foreground))
-            item.setBackground(QColor(background))
             self.alert_list.addItem(item)
+            card = AlertRow(alert, lambda checked, item=item: self._choose_alert(item, checked))
+            self.alert_list.setItemWidget(item, card)
+            item.setSizeHint(card.fitting_size(max(1, self.alert_list.viewport().width() - TOKENS["space_8"])))
+        self._sync_alert_selection()
+
+    def _resize_alert_rows(self):
+        for row in range(self.alert_list.count()):
+            item = self.alert_list.item(row)
+            card = self.alert_list.itemWidget(item)
+            if card:
+                item.setSizeHint(card.fitting_size(max(1, self.alert_list.viewport().width() - TOKENS["space_8"])))
+
+    def _choose_alert(self, item, checked):
+        if checked:
+            self.alert_list.setCurrentItem(item)
+            item.setSelected(True)
+        else:
+            self.alert_list.clearSelection()
+
+    def _sync_alert_selection(self):
+        selected = self.alert_list.selectedItems()
+        self.acknowledge_alert_button.setEnabled(bool(selected))
+        for row in range(self.alert_list.count()):
+            item = self.alert_list.item(row)
+            card = self.alert_list.itemWidget(item)
+            if card:
+                card.set_selected(item.isSelected())
 
     def change_alert_page(self, delta, reset=False):
         self._alert_offset = 0 if reset else max(0, self._alert_offset+delta)
@@ -1185,6 +1257,7 @@ class MainWindow(QMainWindow):
             self.backend.export_report_async(start, end, save_path)
             self.export_btn.setEnabled(False)
             self.cancel_export_btn.setEnabled(True)
+            self.cancel_export_btn.show()
             self.report_text.setPlainText("Đang tổng hợp dữ liệu và dựng PDF ở nền…")
         except Exception as exc:  # pragma: no cover - UI-level handling
             QMessageBox.critical(self, "Lỗi xuất báo cáo", str(exc))
@@ -1255,6 +1328,7 @@ class MainWindow(QMainWindow):
     def on_report_finished(self, result):
         self.export_btn.setEnabled(True)
         self.cancel_export_btn.setEnabled(False)
+        self.cancel_export_btn.hide()
         self.report_text.setPlainText(f"Xuất PDF thành công:\n{result['path']}" if result.get("ok") else f"Xuất PDF chưa hoàn tất: {result.get('error', '')}")
 
     def finish_setup(self):

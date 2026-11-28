@@ -9,7 +9,11 @@ from PySide6.QtWidgets import QDialog, QMessageBox, QPushButton
 from tests.test_ui_layout import layout_ui as layout_ui
 from ui.device_columns import DeviceColumn as Col
 from ui.formatting import fmt_ms
-from models import Hop, Diagnosis
+from models import Hop, Diagnosis, Alert, PingResult, now
+from db import repository
+from datetime import timedelta
+from ui.report_preview import read_preview
+from ui.alert_widgets import alert_presentation
 
 
 def test_ms_display_format():
@@ -47,6 +51,17 @@ def test_round3_capture(layout_ui):
         pytest.skip("Set NETGUARD_ROUND3_STEP for stage screenshots")
     app, backend, ui = layout_ui
     folder = Path(__file__).resolve().parents[1] / "screenshots"
+    if int(step) >= 5:
+        stamp = now() - timedelta(minutes=2)
+        repository.add_alert(Alert("warning", "scan: Đã hủy quét do phiên kết nối thay đổi", kind="service:scan"))
+        repository.add_alert(Alert("warning", "Thiết bị chưa tin cậy vừa xuất hiện", kind="stranger"))
+        repository.add_alert(Alert("danger", "MAC gateway đã đổi; cần kiểm tra router", kind="gateway_mac_change"))
+        repository.add_ping(PingResult("router", 4.26, 0, stamp))
+        repository.add_ping(PingResult("external", 21.84, 0, stamp))
+        repository.add_diagnosis(Diagnosis("ok", "Các mốc đang có phản hồi.", stamp))
+        repository.add_route([Hop(1, "192.168.1.1", 4.26), Hop(2), Hop(3, "1.1.1.1", 28.68, True)])
+        ui.refresh_alerts()
+        ui.report_preview.set_data(read_preview(backend.get_alert_context()["network_id"], stamp-timedelta(hours=1), now()))
     ui.show()
     for width, height in ((1280, 720), (1000, 640)):
         ui.resize(width, height)
@@ -144,3 +159,43 @@ def test_diagnostic_tools_render_in_place_and_preserve_report_content(layout_ui)
     backend._emit_diagnosis(Diagnosis("ok", "Mạng ổn định"))
     ui.refresh_diagnosis()
     assert ui.verdict_label.text() == "Ổn định"
+
+
+def test_alert_badges_are_display_only_and_checkboxes_select_existing_item(layout_ui):
+    app, backend, ui = layout_ui
+    alert = Alert("warning", "scan: Đã hủy quét do phiên kết nối thay đổi", kind="service:scan")
+    repository.add_alert(alert)
+    repository.add_alert(Alert("danger", "MAC gateway đã đổi", kind="gateway_mac_change"))
+    ui.refresh_alerts()
+    assert ui.alert_list.count() == 2
+    rows = [ui.alert_list.itemWidget(ui.alert_list.item(i)) for i in range(2)]
+    assert any("Thông tin" in ui.alert_list.item(i).text() for i in range(2))
+    assert all("scan:" not in ui.alert_list.item(i).text() for i in range(2))
+    assert alert_presentation(alert)[:2] == ("Thông tin", "info")
+    assert repository.list_alerts()[1].level == "warning"
+    rows[0].checkbox.click()
+    assert ui.alert_list.currentItem() is ui.alert_list.item(0)
+    assert ui.acknowledge_alert_button.isEnabled()
+    ui.acknowledge_selected_alert()
+    assert repository.list_alerts()[0].acknowledged
+
+
+def test_report_preview_reads_selected_range_and_quick_dates(layout_ui):
+    app, backend, ui = layout_ui
+    stamp = now() - timedelta(minutes=2)
+    repository.add_ping(PingResult("router", 4.26, 0, stamp))
+    repository.add_ping(PingResult("router", None, 100, stamp + timedelta(seconds=1)))
+    repository.add_ping(PingResult("router", 999, 0, stamp - timedelta(days=2)))
+    repository.add_diagnosis(Diagnosis("ok", "Mạng ổn định", stamp))
+    repository.add_route([Hop(1, "192.168.1.1", 4.26)])
+    data = read_preview(backend.get_alert_context()["network_id"], stamp - timedelta(minutes=1), now())
+    ui.report_preview.set_data(data)
+    assert ui.report_preview.summary.item(0, 1).text() == "4.3"
+    assert ui.report_preview.summary.item(0, 2).text() == "50.0%"
+    assert "Ổn định" in ui.report_preview.diagnosis.text()
+    assert ui.report_preview.route.item(0, 2).text() == "4.3"
+    ui._set_report_days(31)
+    assert ui.start_time.dateTime().secsTo(ui.end_time.dateTime()) == 31 * 24 * 3600
+    assert ui.cancel_export_btn.isHidden()
+    with pytest.raises(ValueError):
+        read_preview("legacy", stamp - timedelta(days=32), now())

@@ -119,7 +119,7 @@ def test_disconnect_clears_alerts_and_ignores_late_queued_event(app, networks):
         assert backend.get_alerts() == []
         assert ui.alert_list.count() == 0
         assert ui.statusBar().currentMessage() == ""
-        assert "Chưa có kết nối" in ui.alert_banner.text()
+        assert "Chưa có kết nối" in ui.alert_scope_label.text()
         with network_scope(network_id(first)):
             assert repository.list_alerts()[0].message == alert.message
     finally:
@@ -168,7 +168,7 @@ def test_legacy_alerts_require_explicit_history_mode(app):
     ui = MainWindow(backend)
     try:
         assert ui.alert_list.count() == 1
-        assert "Đang xem lịch sử" in ui.alert_scope_label.text()
+        assert "Lịch sử:" in ui.alert_scope_label.text()
         assert backend.get_alert_context()["mode"] == "history"
     finally:
         close_ui(backend, ui, app)
@@ -199,7 +199,7 @@ def test_explicit_history_is_separate_from_resumed_live_view(app, networks, monk
         assert backend.get_alert_context()["mode"] == "history"
         assert ui.alert_list.count() == 1
         assert "Lịch sử mạng A" in ui.alert_list.item(0).text()
-        assert "Đang xem lịch sử" in ui.alert_scope_label.text()
+        assert "Lịch sử:" in ui.alert_scope_label.text()
         backend.start()
         assert backend.get_alert_context()["mode"] == "live"
         assert ui.alert_list.count() == (1 if connected else 0)
