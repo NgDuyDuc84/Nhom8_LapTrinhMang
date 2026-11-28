@@ -48,7 +48,7 @@ def test_real_ui_uses_backend_diagnosis_even_without_ping_history(real_ui):
     backend, window = real_ui
     backend._emit_diagnosis(Diagnosis('home_issue', 'Mất kết nối Wi-Fi được xác nhận.'))
     window.refresh_diagnosis()
-    assert window.verdict_label.text() == 'home_issue'
+    assert window.verdict_label.text() == 'Nghi vấn LAN / router'
     assert window.diagnosis_text.text() == 'Mất kết nối Wi-Fi được xác nhận.'
 
 

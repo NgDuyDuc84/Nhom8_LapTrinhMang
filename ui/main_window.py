@@ -53,7 +53,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.formatting import fmt_ms, device_status_label
+from ui.formatting import fmt_ms, device_status_label, verdict_label
+from ui.diagnostic_tools import TracePanel, WifiPanel
+from ui.history_views import read_route_history
 from ui.device_columns import DeviceColumn as Col
 from ui.device_details import DeviceTable, DeviceDetailsWidget
 from ui.theme import ATTENTION_ROLE, NOTE_ROLE, BADGES, CHART_COLORS, TOKENS, HeaderTabs, LightTable, apply_light_theme, badge_stylesheet
@@ -364,8 +366,8 @@ class MainWindow(QMainWindow):
         self.backend.scan_progress_changed.connect(self.on_scan_progress_changed)
         self.backend.service_status_changed.connect(self.on_service_status)
         self.backend.report_finished.connect(self.on_report_finished)
-        self.backend.utility_finished.connect(self.report_text.setPlainText)
-        self.backend.traceroute_done.connect(lambda hops: self.report_text.setPlainText("Traceroute (hop quan sát, chưa xác minh ISP):\n" + "\n".join(f"{h.ttl}: {h.ip or '—'} - {fmt_ms(h.rtt_ms)}" for h in hops)))
+        self.backend.utility_finished.connect(self.on_wifi_finished)
+        self.backend.traceroute_done.connect(self.on_traceroute_finished)
 
     @Slot()
     def request_network_refresh(self) -> None:
@@ -628,12 +630,12 @@ class MainWindow(QMainWindow):
 
     def _set_environment_warnings(self, warnings: list[str]) -> None:
         self._environment_warnings = list(warnings)
-        self.environment_label.setText("\n".join(warnings))
-        self.environment_label.setVisible(bool(warnings))
+        other = [warning for warning in warnings if "vpn" not in warning.casefold()]
+        self.environment_label.setText("\n".join(other))
+        self.environment_label.setVisible(bool(other))
         vpn = [warning for warning in warnings if "vpn" in warning.casefold()]
-        text = " ".join(" ".join(warning.split()).split(". ")[0] for warning in vpn)
         for strip in self._vpn_strips:
-            strip.setText(text)
+            strip.setText("VPN đang bật: kết quả ping/traceroute có thể sai" if vpn else "")
             strip.setToolTip("\n".join(vpn))
             strip.setVisible(bool(vpn))
 
@@ -706,6 +708,10 @@ class MainWindow(QMainWindow):
         self.loss_plot = PlotWidget(kind="loss") if PlotWidget is not QWidget else QWidget()
         self.chart_tabs.addTab(self.diagnosis_plot, "Lịch sử RTT · 30 phút")
         self.chart_tabs.addTab(self.loss_plot, "Mất gói")
+        self.trace_panel = TracePanel(self.trace_route)
+        self.wifi_panel = WifiPanel(self.show_wifi)
+        self.chart_tabs.addTab(self.trace_panel, "Traceroute")
+        self.chart_tabs.addTab(self.wifi_panel, "Wi-Fi")
         self.chart_tabs.setTabToolTip(0, "Lịch sử RTT trong 30 phút · Khoảng trống là mẫu không có phản hồi")
         layout.addWidget(self.chart_tabs, 1)
         self._curves, self._loss_curves = {}, {}
@@ -926,7 +932,7 @@ class MainWindow(QMainWindow):
         }
         latest = self._latest_diagnosis
         verdict = latest.verdict if latest else "unknown"
-        self.verdict_label.setText(verdict if latest else "Đang chờ phép đo")
+        self.verdict_label.setText(verdict_label(verdict) if latest else "Chưa đủ dữ liệu")
         tone = "success" if verdict == "ok" else (
             "danger" if verdict in {"home_issue", "isp_issue", "internet_issue"} else "pending"
         )
@@ -959,6 +965,7 @@ class MainWindow(QMainWindow):
             return
 
         valid_rtts = []
+        tooltip_lines = []
         stamp = now()
         for target, label, color in [
             ("router", "Router", CHART_COLORS["router"]),
@@ -984,10 +991,15 @@ class MainWindow(QMainWindow):
                 xx.append(px); yy.append(py if sample.status in {"ok", "timeout"} else float("nan"))
                 loss_y.append(sample.loss_pct if sample.status in {"ok", "timeout"} else float("nan"))
                 previous = sample
-            valid_rtts.extend(value for value in yy if math.isfinite(value))
+            valid = [value for value in yy if math.isfinite(value)]
+            valid_rtts.extend(valid)
+            tooltip_lines.append(f"{label}: {fmt_ms(valid[-1] if valid else None)}")
             self._curves[target].setData(xx, yy, connect="finite")
             self._loss_curves[target].setData(xx, loss_y, connect="finite")
         self.diagnosis_plot.update_rtt_scale(valid_rtts)
+        self.diagnosis_plot.set_empty(not valid_rtts)
+        self.loss_plot.set_empty(not any(history.values()))
+        self.diagnosis_plot.setToolTip("\n".join(tooltip_lines))
 
     @Slot(object)
     def on_connection_changed(self, status: dict) -> None:
@@ -1013,6 +1025,12 @@ class MainWindow(QMainWindow):
         else:
             self.connection_label.setText("Chưa có kết nối LAN hợp lệ; đang chờ kết nối.")
         self.connection_label.setToolTip(self.connection_label.text())
+        if hasattr(self, "trace_panel"):
+            self.trace_panel.set_running(False)
+            try:
+                self.trace_panel.set_history(read_route_history(self.backend.get_alert_context().get("network_id")))
+            except Exception as exc:
+                self.trace_panel.status.setText(f"Không đọc được lịch sử: {exc}")
         self.refresh_alerts()
         if hasattr(self, "diagnosis_plot"):
             self.refresh_diagnosis()
@@ -1213,6 +1231,9 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def on_service_status(self, status):
         service = status.get("service", "")
+        if service == "traceroute" and status.get("error"):
+            self.trace_panel.set_running(False)
+            self.trace_panel.status.setText(status["error"])
         self._service_statuses[service] = dict(status)
         names = {"arp_listener": "ARP", "arp": "ARP", "scan": "Quét mạng", "traceroute": "Traceroute"}
         lines = []
@@ -1265,11 +1286,29 @@ class MainWindow(QMainWindow):
                 QMessageBox.critical(self, "Router", str(exc))
 
     def trace_route(self):
+        target = self.trace_panel.target.text().strip()
+        if not target:
+            self.trace_panel.status.setText("Nhập địa chỉ đích để chạy traceroute.")
+            return
+        self.trace_panel.set_running(True)
+        self.trace_panel.status.setText("Đang traceroute trong nền…")
         try:
-            self.backend.run_traceroute()
-            self.report_text.setPlainText("Đang traceroute trong nền…")
+            self.backend.run_traceroute(target)
         except Exception as exc:
-            QMessageBox.warning(self, "Traceroute", str(exc))
+            self.trace_panel.set_running(False)
+            self.trace_panel.status.setText(str(exc))
+
+    @Slot(object)
+    def on_traceroute_finished(self, hops):
+        self.trace_panel.set_running(False)
+        records = list(reversed(self.trace_panel._history))
+        records.append({"ts": now(), "hops": hops})
+        self.trace_panel.set_history(records)
+        self.trace_panel.status.setText(f"Đã đo {len(hops)} hop · {now():%H:%M:%S}")
+
+    @Slot(object)
+    def on_wifi_finished(self, result):
+        self.wifi_panel.set_result(result)
 
     def _accept_device_gateway(self, mac):
         if mac in self._device_rows:
@@ -1309,8 +1348,13 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "CSV", str(exc))
 
     def show_wifi(self):
-        self.report_text.setPlainText("Đang quét Wi-Fi trong nền…")
-        self.backend.run_wifi_scan()
+        self.wifi_panel.set_running(True)
+        self.wifi_panel.status.setText("Đang quét Wi-Fi trong nền…")
+        try:
+            self.backend.run_wifi_scan()
+        except Exception as exc:
+            self.wifi_panel.set_running(False)
+            self.wifi_panel.status.setText(str(exc))
 
     def show_settings(self):
         from core.settings import load, save, DEFAULTS

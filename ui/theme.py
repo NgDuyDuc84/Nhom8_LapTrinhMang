@@ -39,6 +39,7 @@ TOKENS = {
     "window_width": 1024, "window_height": 672,
     "window_min_width": 1000, "window_min_height": 640, "header_height": 64,
     "logo_gap": 32, "device_row_height": 56, "device_header_height": 44,
+    "tool_row_height": 32,
     "plot_min_height": 240, "plot_grid_alpha": .15, "chart_tab_height": 28,
     "measurement_row_height": 28, "measurement_header_height": 30,
     "diagnosis_text_max_height": 48,
@@ -142,6 +143,7 @@ QLabel#vpnStrip { background: ${warning_background}; color: ${warning_text};
     border: 1px solid ${warning_border}; border-radius: ${radius_banner}px;
     font-size: ${font_caption}px; padding: ${space_4}px ${space_12}px; }
 QLabel#identityEvidence { color: ${secondary}; padding: ${space_8}px ${space_0}px; }
+QLabel#plotEmpty { color: ${secondary}; background: transparent; }
 QLabel#diagnosisText { font-size: ${font_diagnosis}px; color: ${value}; padding: ${space_2}px; }
 QFrame#deviceDetails { background: ${surface}; border: 1px solid ${border}; border-radius: ${radius_card}px; }
 QFrame#detailRow { background: ${surface}; border: none; border-top: 1px solid ${border}; }
@@ -231,6 +233,10 @@ class LightTableDelegate(QStyledItemDelegate):
         background = TOKENS["selection"] if selected else TOKENS["hover"] if hover else (
             TOKENS["alternate"] if index.row() % 2 else TOKENS["surface"]
         )
+        if index.data(Qt.BackgroundRole) is not None and table.objectName() != "deviceTable":
+            brush = index.data(Qt.BackgroundRole)
+            if brush.style() != Qt.NoBrush:
+                background = brush.color().name()
         painter.fillRect(option.rect, QColor(background))
         painter.setPen(QPen(QColor(TOKENS["divider"]), 1))
         painter.drawLine(option.rect.bottomLeft(), option.rect.bottomRight())

@@ -1,6 +1,8 @@
 """Biểu đồ lịch sử chỉ đọc, cố định thời gian và giới hạn RTT theo bậc."""
 import math
 
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel
 from pyqtgraph import AxisItem, PlotWidget
 
 from ui.theme import TOKENS
@@ -39,6 +41,10 @@ class HistoryPlot(PlotWidget):
         self.disableAutoRange()
         self.setLimits(xMin=-30, xMax=0, minXRange=30, maxXRange=30, yMin=0)
         self.setXRange(-30, 0, padding=0)
+        self.empty_label = QLabel("Đang thu thập dữ liệu…", self.viewport())
+        self.empty_label.setObjectName("plotEmpty")
+        self.empty_label.setAlignment(Qt.AlignCenter)
+        self.empty_label.setAttribute(Qt.WA_TransparentForMouseEvents)
         self._upper = 100
         self.setYRange(0, self._upper, padding=0)
         for orientation in ("left", "bottom"):
@@ -56,6 +62,15 @@ class HistoryPlot(PlotWidget):
         if upper != self._upper:
             self._upper = upper
             self.setYRange(0, upper, padding=0)
+
+    def set_empty(self, empty):
+        self.empty_label.setGeometry(self.viewport().rect())
+        self.empty_label.setVisible(empty)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "empty_label"):
+            self.empty_label.setGeometry(self.viewport().rect())
 
     def wheelEvent(self, event):
         # Không giao wheel cho GraphicsView/ViewBox: Qt có thể chuyển nó cho vùng cuộn cha.

@@ -15,3 +15,8 @@ def fmt_ms(value, *, unit=True):
 def device_status_label(status):
     return status.replace("Chưa xác minh trong phiên", "Chưa thấy trong phiên").replace(
         "Chưa xác minh", "Chưa thấy trong phiên")
+
+
+def verdict_label(code):
+    return {"ok": "Ổn định", "home_issue": "Nghi vấn LAN / router", "isp_issue": "Nghi vấn đường sau gateway",
+            "internet_issue": "Nghi vấn đích ngoài", "unknown": "Chưa đủ dữ liệu"}.get(code, code)

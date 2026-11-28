@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QDialog, QMessageBox, QPushButton
 from tests.test_ui_layout import layout_ui as layout_ui
 from ui.device_columns import DeviceColumn as Col
 from ui.formatting import fmt_ms
+from models import Hop, Diagnosis
 
 
 def test_ms_display_format():
@@ -113,3 +114,33 @@ def test_device_filters_search_before_pagination_without_changing_totals(layout_
     app.processEvents()
     assert ui._device_detail_widget.height() <= 260
     assert len({row.x() for row in ui._device_detail_widget._row_widgets.values()}) == 2
+
+
+def test_diagnostic_tools_render_in_place_and_preserve_report_content(layout_ui):
+    app, backend, ui = layout_ui
+    before = ui.report_text.toPlainText()
+    ui.tabs.setCurrentIndex(0)
+    backend.run_traceroute = Mock()
+    ui.trace_panel.target.setText("1.0.0.1")
+    ui.trace_route()
+    backend.run_traceroute.assert_called_once_with("1.0.0.1")
+    assert not ui.trace_panel.run_button.isEnabled()
+    backend.traceroute_done.emit([Hop(1, "192.168.1.1", 4.26), Hop(2), Hop(3, "1.0.0.1", 42.678, True)])
+    assert ui.trace_panel.table.item(0, 2).text() == "4.3"
+    assert ui.trace_panel.table.item(1, 1).text() == "—"
+    assert ui.trace_panel.table.item(1, 3).text() == "Không phản hồi"
+    assert ui.trace_panel.table.item(2, 3).text() == "Độ trễ tăng"
+    assert ui.trace_panel.run_button.isEnabled()
+    backend.run_wifi_scan = Mock()
+    ui.show_wifi()
+    assert not ui.wifi_panel.run_button.isEnabled()
+    backend.utility_finished.emit("Đã quét AP\nSSID - nội bộ - 2.4GHz - kênh 6 - -65 dBm (ước lượng)\nGợi ý 2.4 GHz: 11. Ước lượng theo AP.")
+    assert ui.wifi_panel.table.item(0, 0).text() == "SSID - nội bộ"
+    assert ui.wifi_panel.table.item(0, 2).text() == "6"
+    assert ui.wifi_panel.recommendation.text() == "Gợi ý 2.4 GHz: 11"
+    assert ui.wifi_panel.run_button.isEnabled()
+    assert ui.tabs.currentIndex() == 0
+    assert ui.report_text.toPlainText() == before
+    backend._emit_diagnosis(Diagnosis("ok", "Mạng ổn định"))
+    ui.refresh_diagnosis()
+    assert ui.verdict_label.text() == "Ổn định"
