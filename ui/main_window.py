@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMenu,
+    QSystemTrayIcon,
     QToolButton,
     QWidgetAction,
     QInputDialog,
@@ -175,6 +176,31 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("NetGuard Full - Giám sát mạng LAN" if network_mode.PACKET_CAPTURE else
                             "NetGuard - Giám sát mạng LAN")
         self.setWindowIcon(QIcon(str(Path(__file__).resolve().parent.parent / "assets" / "netguard.svg")))
+
+        # Initialize Windows System Tray
+        self._is_exiting = False
+
+        self.tray_icon = QSystemTrayIcon(
+            self.windowIcon(), self
+        )
+        self.tray_icon.setToolTip("NetGuard")
+
+        self.tray_menu = QMenu(self)
+        self.tray_menu.addAction(
+            "Open NetGuard", self._open_from_tray
+        )
+        self.tray_menu.addSeparator()
+        self.tray_menu.addAction(
+            "Exit", self._exit_from_tray
+        )
+
+        self.tray_icon.setContextMenu(self.tray_menu)
+        self.tray_icon.activated.connect(
+            self._on_tray_activated
+        )
+
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray_icon.show()
         self.setMinimumSize(TOKENS["window_min_width"], TOKENS["window_min_height"])
         self.resize(TOKENS["window_width"], TOKENS["window_height"])
 
@@ -821,7 +847,31 @@ class MainWindow(QMainWindow):
         if request == self._preview_request and self._preview_context == self.backend.get_alert_context():
             self.report_preview.set_data(data)
 
+    def _open_from_tray(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _on_tray_activated(self, reason):
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self._open_from_tray()
+
+    def _exit_from_tray(self):
+        self._is_exiting = True
+        if self.close():
+            QApplication.instance().quit()
+
     def closeEvent(self, event):
+        if not self._is_exiting:
+            if self.tray_icon.isVisible() and QSystemTrayIcon.isSystemTrayAvailable():
+                event.ignore()
+                self.hide()
+                return
+
+        self.tray_icon.hide()
         self._preview_timer.stop()
         self._preview_request += 1
         self._preview_pool.waitForDone(3000)
@@ -927,6 +977,93 @@ class MainWindow(QMainWindow):
             self.device_table.setUpdatesEnabled(True)
             self._update_device_selection_actions()
 
+    def show_alert_group(self, group_id, context):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Chi ti\u1ebft nh\u00f3m c\u1ea3nh b\u00e1o")
+        dialog.resize(760, 520)
+
+        layout = QVBoxLayout(dialog)
+        heading = QLabel()
+        layout.addWidget(heading)
+
+        members_list = QListWidget()
+        members_list.setWordWrap(True)
+        layout.addWidget(members_list)
+
+        controls = QHBoxLayout()
+        previous = QPushButton("Trang tr\u01b0\u1edbc")
+        following = QPushButton("Trang sau")
+        close_button = QPushButton("\u0110\u00f3ng")
+
+        controls.addWidget(previous)
+        controls.addWidget(following)
+        controls.addStretch()
+        controls.addWidget(close_button)
+        layout.addLayout(controls)
+
+        offset = 0
+        page_size = 100
+
+        def refresh_members():
+            members_list.clear()
+
+            try:
+                if context != self.backend.get_alert_context():
+                    raise ValueError("Network context changed.")
+
+                members = self.backend.get_alert_group(
+                    group_id,
+                    limit=page_size + 1,
+                    offset=offset,
+                    context=context,
+                )
+
+                visible = members[:page_size]
+
+                heading.setText(
+                    f"Th\u1ebft b\u1ecb: {offset + 1 if visible else 0}"
+                    f" - {offset + len(visible)}"
+                )
+
+                for alert in visible:
+                    status = (
+                        "\u0110\u00e3 x\u1eed l\u00fd"
+                        if alert.acknowledged
+                        else "Ch\u01b0a x\u1eed l\u00fd"
+                    )
+
+                    members_list.addItem(
+                        f"{alert.ts:%d/%m/%Y %H:%M:%S} | {status}\n"
+                        f"{alert.message}\n"
+                        f"MAC: {alert.device_mac or '-'}"
+                    )
+
+                previous.setEnabled(offset > 0)
+                following.setEnabled(len(members) > page_size)
+
+            except Exception as exc:
+                heading.setText(str(exc))
+                previous.setEnabled(False)
+                following.setEnabled(False)
+
+        def move_page(delta):
+            nonlocal offset
+            offset = max(0, offset + delta)
+            refresh_members()
+
+        previous.clicked.connect(
+            lambda: move_page(-page_size)
+        )
+
+        following.clicked.connect(
+            lambda: move_page(page_size)
+        )
+
+        close_button.clicked.connect(dialog.accept)
+
+        refresh_members()
+        dialog.exec()
+
     def refresh_alerts(self) -> None:
         context = self.backend.get_alert_context()
         if context != self._display_alert_context:
@@ -940,7 +1077,7 @@ class MainWindow(QMainWindow):
         error = ""
         if context.get("network_id") is not None:
             try:
-                alerts = self.backend.get_alerts(limit=100, offset=self._alert_offset, query=self.alert_search.text())
+                alerts = self.backend.get_alert_cards(limit=100, offset=self._alert_offset, query=self.alert_search.text())
             except Exception as exc:
                 error = f"Không tải được cảnh báo: {exc}"
         if context != self.backend.get_alert_context():
@@ -952,13 +1089,30 @@ class MainWindow(QMainWindow):
         self.alert_banner.setVisible(not alerts)
         self.alert_list.setVisible(bool(alerts))
         self.alert_page_label.setText(f"Hiện {self._alert_offset + 1 if alerts else 0}–{self._alert_offset + len(alerts)}")
-        for alert in alerts:
+        from ui.alert_widgets import AlertGroupRow
+
+        for alert, count in alerts:
             level, _, message = alert_presentation(alert)
+
+            if alert.group_id:
+                message = f"C\u00f3 {count} thi\u1ebft b\u1ecb m\u1edbi"
             item = QListWidgetItem(f"{level} · {alert.ts:%d/%m %H:%M:%S}\n{message}" + (" · Đã xử lý" if alert.acknowledged else ""))
             item.setData(Qt.UserRole, alert.id)
             item.setData(Qt.UserRole + 1, context)
+            item.setData(Qt.UserRole + 2, alert.group_id)
             self.alert_list.addItem(item)
-            card = AlertRow(alert, lambda checked, item=item: self._choose_alert(item, checked))
+            choose = lambda checked, item=item: self._choose_alert(item, checked)
+
+            if alert.group_id:
+                card = AlertGroupRow(
+                    alert,
+                    count,
+                    choose,
+                    lambda group_id=alert.group_id, context=context:
+                        self.show_alert_group(group_id, context),
+                )
+            else:
+                card = AlertRow(alert, choose)
             self.alert_list.setItemWidget(item, card)
             item.setSizeHint(card.fitting_size(max(1, self.alert_list.viewport().width() - TOKENS["space_8"])))
         self._sync_alert_selection()
@@ -992,13 +1146,35 @@ class MainWindow(QMainWindow):
 
     def acknowledge_selected_alert(self):
         item = self.alert_list.currentItem()
-        if item and item.data(Qt.UserRole):
-            try:
-                self.backend.acknowledge_alert(item.data(Qt.UserRole), context=item.data(Qt.UserRole + 1))
-                self.refresh_alerts()
-            except Exception as exc:
-                self.refresh_alerts()
-                QMessageBox.warning(self, "Cảnh báo", str(exc))
+
+        if not item or not item.data(Qt.UserRole):
+            return
+
+        try:
+            context = item.data(Qt.UserRole + 1)
+            group_id = item.data(Qt.UserRole + 2)
+
+            if group_id:
+                self.backend.acknowledge_alert_group(
+                    group_id,
+                    context=context,
+                )
+            else:
+                self.backend.acknowledge_alert(
+                    item.data(Qt.UserRole),
+                    context=context,
+                )
+
+            self.refresh_alerts()
+
+        except Exception as exc:
+            self.refresh_alerts()
+            QMessageBox.warning(
+                self,
+                "NetGuard",
+                str(exc),
+            )
+
 
     def refresh_diagnosis(self) -> None:
         history = {

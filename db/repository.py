@@ -311,10 +311,12 @@ def add_alert(alert: Alert) -> None:
     if alert.level not in {"info", "warning", "danger"} or not alert.kind or len(alert.message) > 10000:
         raise ValueError("Cảnh báo không hợp lệ.")
     with transaction() as connection:
-        connection.execute(
-            "INSERT INTO Alerts (level, message, device_mac, ts, kind) VALUES (?, ?, ?, ?, ?)",
-            (alert.level, alert.message, alert.device_mac, _to_iso(alert.ts), alert.kind),
+        cursor = connection.execute(
+            "INSERT INTO Alerts (level, message, device_mac, ts, kind, group_id) VALUES (?, ?, ?, ?, ?, ?)",
+            (alert.level, alert.message, alert.device_mac, _to_iso(alert.ts), alert.kind, alert.group_id),
         )
+        alert_id = cursor.lastrowid
+    alert.id = alert_id
 
 
 def last_alert_at(device_mac: str | None, kind: str | None = None) -> datetime | None:
@@ -356,9 +358,118 @@ def list_alerts(limit: int = 100, *, offset: int = 0, query: str = "") -> list[A
             ts=_from_iso(row["ts"]),
             kind=row["kind"],
             id=row["id"], acknowledged=bool(row["acknowledged"]),
+            group_id=row["group_id"],
         )
         for row in rows
     ]
+
+
+def _alert_from_row(row) -> Alert:
+    return Alert(
+        level=row["level"],
+        message=row["message"],
+        device_mac=row["device_mac"],
+        ts=_from_iso(row["ts"]),
+        kind=row["kind"],
+        id=row["id"],
+        acknowledged=bool(row["acknowledged"]),
+        group_id=row["group_id"],
+    )
+
+
+def list_alert_cards(
+    limit: int = 100,
+    *,
+    offset: int = 0,
+    query: str = "",
+):
+    _limit(limit, 1000)
+
+    if offset < 0:
+        raise ValueError("Invalid offset.")
+
+    with transaction() as connection:
+        rows = connection.execute(
+            """
+            WITH keyed AS (
+                SELECT *,
+                    CASE
+                        WHEN group_id = ''
+                        THEN 'alert:' || id
+                        ELSE 'group:' || group_id
+                    END AS card_key
+                FROM Alerts
+            ),
+            ranked AS (
+                SELECT *,
+                    COUNT(*) OVER (
+                        PARTITION BY card_key
+                    ) AS member_count,
+                    MIN(acknowledged) OVER (
+                        PARTITION BY card_key
+                    ) AS all_acknowledged,
+                    MAX(CASE WHEN message LIKE ?
+                        THEN 1 ELSE 0 END) OVER (
+                        PARTITION BY card_key
+                    ) AS matched,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY card_key
+                        ORDER BY ts DESC, id DESC
+                    ) AS position
+                FROM keyed
+            )
+            SELECT * FROM ranked
+            WHERE position = 1 AND matched = 1
+            ORDER BY ts DESC, id DESC
+            LIMIT ? OFFSET ?
+            """,
+            (f"%{query[:500]}%", limit, offset),
+        ).fetchall()
+
+    result = []
+
+    for row in rows:
+        alert = _alert_from_row(row)
+        alert.acknowledged = bool(row["all_acknowledged"])
+        result.append((alert, row["member_count"]))
+
+    return result
+
+
+def list_alert_group(
+    group_id: str,
+    *,
+    limit: int = 100,
+    offset: int = 0,
+) -> list[Alert]:
+    _limit(limit, 1000)
+
+    if not group_id or offset < 0:
+        raise ValueError("Invalid group or offset.")
+
+    with transaction() as connection:
+        rows = connection.execute(
+            """
+            SELECT * FROM Alerts
+            WHERE group_id = ?
+            ORDER BY ts DESC, id DESC
+            LIMIT ? OFFSET ?
+            """,
+            (group_id, limit, offset),
+        ).fetchall()
+
+    return [_alert_from_row(row) for row in rows]
+
+
+def acknowledge_alert_group(group_id: str) -> None:
+    if not isinstance(group_id, str) or not group_id:
+        raise ValueError("Invalid alert group.")
+
+    with transaction() as connection:
+        connection.execute(
+            "UPDATE Alerts SET acknowledged=1 WHERE group_id=?",
+            (group_id,),
+        )
 
 
 def acknowledge_alert(identifier: int):
@@ -388,10 +499,7 @@ def add_alert_once(alert: Alert, minutes=30) -> bool:
         rank = {"info": 0, "warning": 1, "danger": 2}
         if row and rank[alert.level] <= rank[row["level"]]:
             return False
-        # Ngân sách tổng thể; giữ ưu tiên cho sự kiện nguy hiểm.
-        count = connection.execute("SELECT count(*) FROM Alerts WHERE ts>=? AND level=?", (_to_iso(alert.ts-timedelta(minutes=1)), alert.level)).fetchone()[0]
-        if count >= (30 if alert.level == "danger" else 10):
-            return False
+        # Popup rate limiting belongs to the notification layer.
         add_alert(alert)
         return True
 

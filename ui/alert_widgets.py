@@ -54,3 +54,39 @@ class AlertRow(QFrame):
         self.setProperty("selected", selected)
         self.style().unpolish(self)
         self.style().polish(self)
+
+
+class AlertGroupRow(AlertRow):
+    def __init__(self, alert, count, choose, open_group, parent=None):
+        from dataclasses import replace
+        from PySide6.QtWidgets import QPushButton
+
+        summary = replace(
+            alert,
+            message=f"\u0043\u00f3 {count} thi\u1ebft b\u1ecb m\u1edbi"
+        )
+
+        super().__init__(summary, choose, parent)
+
+        self.details_button = QPushButton(
+            f"Xem chi ti\u1ebft {count} thi\u1ebft b\u1ecb"
+        )
+
+        self.details_button.clicked.connect(
+            lambda checked=False: open_group()
+        )
+
+        self.layout().addWidget(
+            self.details_button, 0, Qt.AlignVCenter
+        )
+
+    def fitting_size(self, width):
+        button_width = self.details_button.sizeHint().width()
+        size = super().fitting_size(
+            max(1, width - button_width - 12)
+        )
+
+        return QSize(
+            width,
+            max(size.height(), self.details_button.sizeHint().height() + 16)
+        )
