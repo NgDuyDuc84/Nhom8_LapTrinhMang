@@ -218,14 +218,14 @@ def test_query_failure_after_switch_does_not_keep_old_network_rows(app, networks
     backend._emit_connection(first)
     save_alert(first, "Không được giữ lại trên mạng B")
     ui = MainWindow(backend)
-    reader = backend.get_alerts
+    reader = backend.get_alert_cards
     try:
         assert ui.alert_list.count() == 1
-        monkeypatch.setattr(backend, "get_alerts", Mock(side_effect=RuntimeError("read failure")))
+        monkeypatch.setattr(backend, "get_alert_cards", Mock(side_effect=RuntimeError("read failure")))
         backend._emit_connection(second)
         assert ui.alert_list.count() == 0
         assert "Không tải được" in ui.alert_banner.text()
-        monkeypatch.setattr(backend, "get_alerts", reader)
+        monkeypatch.setattr(backend, "get_alert_cards", reader)
         ui.refresh_alerts()
         assert ui.alert_list.count() == 0
     finally:

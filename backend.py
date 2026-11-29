@@ -648,6 +648,13 @@ class Backend(BackendBase):
                 return [replace(alert, network_id=context["network_id"])
                         for alert in repository.list_alerts(limit, offset=offset, query=query)]
 
+    def notification_target(self, identifier, group_id, context):
+        with self._state_lock:
+            if context != self.get_alert_context() or not context.get("network_id"):
+                raise ValueError("Hồ sơ mạng đã thay đổi.")
+            with network_scope(context["network_id"]):
+                return repository.notification_target(identifier, group_id)
+
     def get_alert_cards(self, limit=100, *, offset=0, query=""):
         with self._state_lock:
             context = self.get_alert_context()

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView,
     QComboBox,
+    QCheckBox,
     QDateTimeEdit,
     QDialog,
     QDoubleSpinBox,
@@ -147,6 +148,16 @@ class MainWindow(QMainWindow):
     def __init__(self, backend: BackendBase, *, warnings: list[str] | None = None):
         super().__init__()
         self.backend = backend
+        from ui.desktop_notifications import DesktopNotifications
+        from core.settings import load, DEFAULTS
+        self.notifications = DesktopNotifications(self)
+        try:
+            self.notification_values = load()
+        except (OSError, ValueError, TypeError):
+            self.notification_values = dict(DEFAULTS)
+        self._alert_refresh_timer = QTimer(self)
+        self._alert_refresh_timer.setSingleShot(True)
+        self._alert_refresh_timer.timeout.connect(self.refresh_alerts)
         apply_light_theme(QApplication.instance())
         self._device_rows: dict[str, int] = {}
         self._expanded_device_mac: str | None = None
@@ -187,11 +198,11 @@ class MainWindow(QMainWindow):
 
         self.tray_menu = QMenu(self)
         self.tray_menu.addAction(
-            "Open NetGuard", self._open_from_tray
+            "Mở NetGuard", self._open_from_tray
         )
         self.tray_menu.addSeparator()
         self.tray_menu.addAction(
-            "Exit", self._exit_from_tray
+            "Thoát", self._exit_from_tray
         )
 
         self.tray_icon.setContextMenu(self.tray_menu)
@@ -871,6 +882,8 @@ class MainWindow(QMainWindow):
                 self.hide()
                 return
 
+        self.notifications.close_all()
+        self._alert_refresh_timer.stop()
         self.tray_icon.hide()
         self._preview_timer.stop()
         self._preview_request += 1
@@ -1309,9 +1322,71 @@ class MainWindow(QMainWindow):
             return
         if alert.network_id and alert.network_id != context["network_id"]:
             return
-        self.refresh_alerts()
-        if context == self.backend.get_alert_context():
-            self.statusBar().showMessage(f"Cảnh báo NetGuard: {alert.message}", 10000)
+        if self._is_exiting:
+            return
+        # Keep the visible alert list independent of popup throttling.
+        if not alert.group_id or not self._alert_refresh_timer.isActive():
+            self.refresh_alerts()
+        if alert.group_id:
+            self._alert_refresh_timer.start(75)
+        if context != self.backend.get_alert_context():
+            return
+        self.statusBar().showMessage(f"Cảnh báo NetGuard: {alert.message}", 10000)
+        if alert.group_id and alert.level != "danger" and self.notification_values["notifications_enabled"]:
+            remaining = 30 - (self.notifications.policy.clock() - self.notifications.policy.started)
+            if remaining > 0:
+                key = (context["network_id"], alert.group_id)
+                if key not in self.notifications.pending:
+                    timer = QTimer(self.notifications)
+                    timer.setSingleShot(True)
+                    self.notifications.pending[key] = timer
+                    def deliver():
+                        self.notifications.pending.pop(key, None)
+                        timer.deleteLater()
+                        if not self._is_exiting and context == self.backend.get_alert_context():
+                            self.on_alert_raised(alert)
+                    timer.timeout.connect(deliver)
+                    timer.start(max(1, int(remaining * 1000) + 50))
+                return
+        group_id = alert.group_id
+        key = (context["network_id"], group_id or alert.id)
+        if not self.notifications.policy.accept(
+            key, alert.level == "danger", self.notification_values["notifications_enabled"]
+        ):
+            return
+        try:
+            count = self.backend.notification_target(alert.id, group_id, context) if group_id else 0
+            message = f"Có {count} thiết bị mới" if group_id else alert.message
+            self.notifications.show(message, lambda: self.open_notification(alert.id, group_id, context),
+                                    self.notification_values["notification_sound"], alert.level == "danger")
+        except Exception as exc:
+            self.statusBar().showMessage(str(exc), 10000)
+
+    def open_notification(self, identifier, group_id, context):
+        self._open_from_tray()
+        self.tabs.setCurrentWidget(self.alerts_tab)
+        try:
+            target = self.backend.notification_target(identifier, group_id, context)
+            if not target:
+                raise ValueError("Cảnh báo không còn tồn tại.")
+            if group_id:
+                self.show_alert_group(group_id, context)
+            else:
+                dialog = QDialog(self)
+                dialog.setWindowTitle("Chi tiết cảnh báo NetGuard")
+                layout = QVBoxLayout(dialog)
+                label = QLabel(target.message)
+                label.setTextFormat(Qt.PlainText)
+                label.setWordWrap(True)
+                layout.addWidget(label)
+                layout.addWidget(QLabel(target.ts.strftime("%d/%m/%Y %H:%M:%S")))
+                close = QPushButton("Đóng")
+                close.clicked.connect(dialog.accept)
+                layout.addWidget(close)
+                dialog.resize(500, 200)
+                dialog.exec()
+        except Exception as exc:
+            QMessageBox.warning(self, "NetGuard", str(exc))
 
     @Slot(object)
     def on_diagnosis_changed(self, diagnosis: Diagnosis) -> None:
@@ -1655,12 +1730,30 @@ class MainWindow(QMainWindow):
             editor.setPlaceholderText(hint)
             editors[key] = editor
             form.addRow(title, editor)
+        for key, title in (("notifications_enabled", "Bật thông báo"),
+                           ("notification_sound", "Bật âm báo")):
+            editor = QCheckBox()
+            editor.setChecked(values[key])
+            editors[key] = editor
+            form.addRow(title, editor)
+        test_button = QPushButton("Gửi thông báo thử")
+        def test_notification():
+            if editors["notifications_enabled"].isChecked():
+                self.notifications.show("Thông báo thử NetGuard", self._open_from_tray,
+                                        editors["notification_sound"].isChecked())
+            else:
+                QMessageBox.information(dialog, "NetGuard", "Thông báo đang tắt.")
+        test_button.clicked.connect(test_notification)
         layout.addLayout(form)
+        layout.addWidget(test_button)
         button = QPushButton("Lưu cấu hình")
         def store():
             try:
-                result = {key: editor.text().strip() if isinstance(editor, QLineEdit) else editor.value() for key, editor in editors.items()}
+                result = {key: editor.text().strip() if isinstance(editor, QLineEdit) else editor.isChecked() if isinstance(editor, QCheckBox) else editor.value() for key, editor in editors.items()}
                 save(result)
+                self.notification_values = result
+                if not result["notifications_enabled"]:
+                    self.notifications.close_all()
                 dialog.accept()
             except Exception as exc:
                 QMessageBox.warning(dialog, "Cấu hình chưa hợp lệ", str(exc))

@@ -461,6 +461,14 @@ def list_alert_group(
     return [_alert_from_row(row) for row in rows]
 
 
+def notification_target(identifier, group_id=""):
+    with transaction() as connection:
+        if group_id:
+            return connection.execute("SELECT count(*) FROM Alerts WHERE group_id=?", (group_id,)).fetchone()[0]
+        row = connection.execute("SELECT * FROM Alerts WHERE id=?", (identifier,)).fetchone()
+        return _alert_from_row(row) if row else None
+
+
 def acknowledge_alert_group(group_id: str) -> None:
     if not isinstance(group_id, str) or not group_id:
         raise ValueError("Invalid alert group.")
