@@ -1,6 +1,5 @@
 from pathlib import Path
 from zipfile import ZipFile
-from copy import deepcopy
 from lxml import etree
 
 SOURCE = Path('D:/BaoCaoNetGuard.docx')
