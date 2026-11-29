@@ -14,6 +14,8 @@ Không import Qt.
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import sys
 import logging
 import ipaddress
@@ -205,6 +207,7 @@ class ScanLoop:
         moment = now()
         seen = set()
         events, alerts = [], []
+        scan_group_id = uuid4().hex
         # Ngân sách tăng theo subnet thực, không làm /18 đụng trần 10.000 hồ sơ.
         network = ipaddress.IPv4Network(f"{iface.ip}/{iface.netmask}", strict=False)
         capacity = max(MIN_DEVICE_CAPACITY, network.num_addresses * 4)
@@ -249,7 +252,7 @@ class ScanLoop:
                     # Thử lại sau lỗi callback và cảnh báo cả thiết bị cũ chưa tin cậy.
                     # add_alert_once() chịu trách nhiệm chống lặp theo loại + MAC.
                     if not baseline.is_first_run() and not stored.trusted and repository.pending_device_alert(mac):
-                        alert = alerts_service.raise_stranger(stored)
+                        alert = alerts_service.raise_stranger(stored, group_id=scan_group_id)
                         if alert:
                             alerts.append(alert)
                             repository.pending_device_alert(mac, False)

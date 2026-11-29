@@ -12,7 +12,9 @@ PATH = ROOT / "data" / "settings.json"
 DEFAULTS = {"scan_interval": 30, "ping_interval": 2, "ping_timeout": 1,
             "external_target": "1.1.1.1", "retention_days": 30,
             "scan_cidr": "", "interface_name": "", "network_label": "",
-            "loss_bad_pct": 5, "router_rtt_ms": 50, "external_rtt_ms": 250}
+            "loss_bad_pct": 5, "router_rtt_ms": 50, "external_rtt_ms": 250,
+            "notifications_enabled": True,
+            "notification_sound": True}
 
 
 def validate(values):
@@ -25,6 +27,9 @@ def validate(values):
                         ("external_rtt_ms", 1, 5000)):
         if isinstance(result[key], bool) or not isinstance(result[key], (int, float)) or not lo <= result[key] <= hi:
             raise ValueError(f"{key} phải nằm trong {lo}–{hi}.")
+    for key in ("notifications_enabled", "notification_sound"):
+        if not isinstance(result[key], bool):
+            raise ValueError(f"{key} must be a boolean.")
     ipaddress.IPv4Address(result["external_target"])
     if not isinstance(result["retention_days"], int):
         raise ValueError("Số ngày giữ lịch sử phải là số nguyên.")

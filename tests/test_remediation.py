@@ -426,7 +426,7 @@ def test_invalid_restore_cannot_replace_current_database(tmp_path, invalid):
     with pytest.raises(ValueError):
         database.restore_from(str(path))
     assert repository.get_device(device.mac).name == device.name
-    assert database.get_connection().execute("PRAGMA user_version").fetchone()[0] == 3
+    assert database.get_connection().execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_legacy_restore_is_migrated_before_replacing_current_database(tmp_path):
@@ -443,7 +443,7 @@ def test_legacy_restore_is_migrated_before_replacing_current_database(tmp_path):
     device = repository.get_device("00:11:22:33:44:66")
     assert device.name == "Máy đời cũ"
     assert device.device_type == "unknown"
-    assert database.get_connection().execute("PRAGMA user_version").fetchone()[0] == 3
+    assert database.get_connection().execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_failed_restore_restarts_previous_monitoring_without_losing_data(tmp_path, monkeypatch):

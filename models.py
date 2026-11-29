@@ -100,6 +100,7 @@ class Alert:
     id: int | None = None
     acknowledged: bool = False
     network_id: str = ""
+    group_id: str = ""
 
 
 @dataclass(frozen=True)

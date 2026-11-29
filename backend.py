@@ -648,6 +648,63 @@ class Backend(BackendBase):
                 return [replace(alert, network_id=context["network_id"])
                         for alert in repository.list_alerts(limit, offset=offset, query=query)]
 
+    def notification_target(self, identifier, group_id, context):
+        with self._state_lock:
+            if context != self.get_alert_context() or not context.get("network_id"):
+                raise ValueError("Hồ sơ mạng đã thay đổi.")
+            with network_scope(context["network_id"]):
+                return repository.notification_target(identifier, group_id)
+
+    def get_alert_cards(self, limit=100, *, offset=0, query=""):
+        with self._state_lock:
+            context = self.get_alert_context()
+
+            if context["network_id"] is None:
+                return []
+
+            with network_scope(context["network_id"]):
+                return [
+                    (
+                        replace(alert, network_id=context["network_id"]),
+                        count
+                    )
+                    for alert, count in repository.list_alert_cards(
+                        limit, offset=offset, query=query
+                    )
+                ]
+
+    def get_alert_group(self, group_id, *, limit=100,
+                        offset=0, context=None):
+        with self._state_lock:
+            current = self.get_alert_context()
+
+            if current["network_id"] is None:
+                return []
+
+            if context is not None and context != current:
+                raise ValueError("Network context changed.")
+
+            with network_scope(current["network_id"]):
+                return [
+                    replace(alert, network_id=current["network_id"])
+                    for alert in repository.list_alert_group(
+                        group_id, limit=limit, offset=offset
+                    )
+                ]
+
+    def acknowledge_alert_group(self, group_id, *, context=None):
+        with self._state_lock:
+            current = self.get_alert_context()
+
+            if current["network_id"] is None:
+                raise ValueError("No active network.")
+
+            if context is not None and context != current:
+                raise ValueError("Network context changed.")
+
+            with network_scope(current["network_id"]):
+                repository.acknowledge_alert_group(group_id)
+
     def acknowledge_alert(self, identifier, *, context=None):
         with self._state_lock:
             current = self.get_alert_context()

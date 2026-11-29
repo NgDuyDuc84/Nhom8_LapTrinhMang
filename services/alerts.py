@@ -54,9 +54,10 @@ def should_alert(device_mac: str | None, minutes: int = ALERT_DEDUP_MINUTES, kin
     return now() - last >= timedelta(minutes=minutes)
 
 
-def raise_stranger(device: Device) -> Alert | None:
+def raise_stranger(device: Device, *, group_id: str = "") -> Alert | None:
     """Tạo và lưu cảnh báo thiết bị lạ; trả ``None`` nếu đang trong thời gian chống lặp."""
     alert = make_stranger_alert(device)
+    alert.group_id = group_id
     return alert if repository.add_alert_once(alert, ALERT_DEDUP_MINUTES) else None
 
 

@@ -99,9 +99,12 @@ def database_path() -> Path:
 
 def _migrate(connection, path):
     version = connection.execute("PRAGMA user_version").fetchone()[0]
-    if version > 3:
+    if version > 4:
         raise RuntimeError("CSDL được tạo bởi phiên bản NetGuard mới hơn; hãy nâng cấp ứng dụng.")
-    if version >= 3:
+    if version >= 4:
+        return
+    if version == 3:
+        _migrate_v4(connection, path)
         return
     # backup() lấy snapshot nhất quán, bao gồm các trang còn trong WAL.
     if any(connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
@@ -148,6 +151,42 @@ def _migrate(connection, path):
             connection.execute(statement)
         connection.execute("INSERT OR IGNORE INTO DeviceAlertState SELECT mac, CASE WHEN trusted=0 AND NOT EXISTS(SELECT 1 FROM Alerts WHERE device_mac=Devices.mac AND kind='stranger') THEN 1 ELSE 0 END FROM Devices")
         connection.execute("PRAGMA user_version=3")
+    _migrate_v4(connection, path)
+
+
+def _migrate_v4(connection, path):
+    database_file = connection.execute(
+        "PRAGMA database_list"
+    ).fetchone()[2]
+
+    if database_file and any(
+        connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+        for table in ("Devices", "PingLog", "Alerts", "PresenceLog", "Meta", "DeviceIdentity")
+    ):
+        with closing(sqlite3.connect(str(path) + ".pre-v4.bak")) as backup:
+            connection.backup(backup)
+
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        existing = {
+            row[1]
+            for row in connection.execute("PRAGMA table_info(Alerts)")
+        }
+
+        if "group_id" not in existing:
+            connection.execute(
+                "ALTER TABLE Alerts ADD COLUMN group_id TEXT NOT NULL DEFAULT ''"
+            )
+
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_alert_group ON Alerts(group_id)"
+        )
+
+        connection.execute("PRAGMA user_version=4")
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
 
 
 def get_connection() -> sqlite3.Connection:
