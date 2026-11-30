@@ -132,6 +132,18 @@ class BackendBase(QObject):
         """Chạy traceroute trong nền, kết quả trả qua signal ``traceroute_done``."""
         raise NotImplementedError
 
+    def enter_simulation(self, device_count: int = 50) -> None:
+        raise NotImplementedError
+
+    def exit_simulation(self) -> None:
+        raise NotImplementedError
+
+    def run_simulation_scenario(self, name: str) -> dict:
+        raise NotImplementedError
+
+    def run_quick_check(self, timeout_ms: int = 2500) -> list:
+        raise NotImplementedError
+
     def export_report(self, start: datetime, end: datetime, path: str) -> None:
         """Xuất báo cáo PDF cho khoảng thời gian ``start``–``end``, gọi ``extras.pdf_report.build_report``."""
         raise NotImplementedError
@@ -181,6 +193,7 @@ class Backend(BackendBase):
         self._refresh_scan_connection: tuple | None = None
         self._refresh_request_id = 0
         self._refresh_status = {"request_id": 0, "running": False, "message": "", "errors": []}
+        self._simulation = None
 
     # ------------------------------------------------------------------ vòng đời
     def start(self) -> None:
@@ -394,6 +407,14 @@ class Backend(BackendBase):
         self.devices_refreshed.emit()
 
     def get_connection_status(self) -> dict:
+        if self._simulation is not None:
+            return {
+                "connected": True, "name": "Mạng mô phỏng",
+                "ip": "192.168.50.10", "netmask": "255.255.255.0",
+                "gateway": "192.168.50.1", "profile_id": "simulation",
+                "adapter_id": "simulation", "mac": "02:84:50:00:00:01",
+                "generation": self._generation,
+            }
         with self._state_lock:
             return {**self._connection, "generation": self._generation}
 
@@ -407,6 +428,13 @@ class Backend(BackendBase):
 
     def refresh_network(self) -> bool:
         """Chạy trên các worker có sẵn; không tạo scan hoặc ping song song mới."""
+        if self._simulation is not None:
+            diagnosis = self._simulation.measure_once()
+            self._latest_diagnosis = diagnosis
+            self.diagnosis_changed.emit(diagnosis)
+            self.measurement_changed.emit(deepcopy(self._simulation.get_latest_measurements()))
+            self.devices_refreshed.emit()
+            return True
         with self._state_lock:
             if self._refresh_pending:
                 return False
@@ -494,10 +522,14 @@ class Backend(BackendBase):
         self.network_refresh_changed.emit(snapshot)
 
     def get_latest_measurements(self) -> dict:
+        if self._simulation is not None:
+            return deepcopy(self._simulation.get_latest_measurements())
         with self._state_lock:
             return deepcopy(self._latest_measurements)
 
     def get_latest_diagnosis(self) -> Diagnosis | None:
+        if self._simulation is not None:
+            return self._simulation.get_latest_diagnosis()
         with self._state_lock:
             return self._latest_diagnosis
 
@@ -590,10 +622,56 @@ class Backend(BackendBase):
     # ------------------------------------------------------------------ thiết bị
     @storage_method
     def list_devices(self) -> list[Device]:
+        if self._simulation is not None:
+            return self._simulation.list_devices()
         return repository.list_devices()
+
+    def enter_simulation(self, device_count: int = 50) -> None:
+        from core.simulation import SimulationSession
+        if self._loop is not None:
+            self.stop()
+        with self._state_lock:
+            self._simulation = SimulationSession(device_count)
+            self._latest_measurements = self._simulation.get_latest_measurements()
+            self._latest_diagnosis = self._simulation.get_latest_diagnosis()
+            self._generation += 1
+        self.connection_changed.emit(self.get_connection_status())
+        self.devices_refreshed.emit()
+
+    def exit_simulation(self) -> None:
+        with self._state_lock:
+            self._simulation = None
+            self._latest_measurements = {}
+            self._latest_diagnosis = None
+            self._generation += 1
+        self.start()
+        self.devices_refreshed.emit()
+
+    def run_simulation_scenario(self, name: str) -> dict:
+        if self._simulation is None:
+            raise RuntimeError("Chưa bật chế độ mô phỏng.")
+        result = self._simulation.run_scenario(name)
+        for alert in result["alerts"]:
+            self.alert_raised.emit(replace(alert, network_id="simulation"))
+        diagnosis = result["diagnosis"]
+        self._latest_diagnosis = diagnosis
+        self.diagnosis_changed.emit(diagnosis)
+        self._latest_measurements = self._simulation.get_latest_measurements()
+        self.measurement_changed.emit(deepcopy(self._latest_measurements))
+        self.devices_refreshed.emit()
+        return result
+
+    def run_quick_check(self, timeout_ms: int = 2500) -> list:
+        if self._simulation is None:
+            raise RuntimeError("Chế độ mô phỏng cần bật để kiểm tra mô phỏng.")
+        return self._simulation.quick_check(timeout_ms)
 
     @storage_method
     def set_trusted(self, mac: str, trusted: bool) -> None:
+        if self._simulation is not None:
+            self._simulation.set_trusted(mac, trusted)
+            self.devices_refreshed.emit()
+            return
         repository.set_trusted(mac, trusted)
         device = repository.get_device(mac)
         if device is not None:
@@ -601,6 +679,10 @@ class Backend(BackendBase):
 
     @storage_method
     def rename(self, mac: str, name: str, note: str) -> None:
+        if self._simulation is not None:
+            self._simulation.rename(mac, name, note)
+            self.devices_refreshed.emit()
+            return
         repository.set_name_note(mac, name, note)
         device = repository.get_device(mac)
         if device is not None:
@@ -632,6 +714,9 @@ class Backend(BackendBase):
 
     # ------------------------------------------------------------------ cảnh báo, lịch sử
     def get_alert_context(self) -> dict:
+        if self._simulation is not None:
+            return {"mode": "simulation", "network_id": "simulation",
+                    "generation": self._generation, "label": "Chế độ mô phỏng"}
         with self._state_lock:
             available = self._history_mode or bool(self._connection.get("connected"))
             return {"mode": "history" if self._history_mode else "live",
@@ -640,6 +725,12 @@ class Backend(BackendBase):
                     "label": self._history_label if self._history_mode else self._connection.get("name", "")}
 
     def get_alerts(self, limit: int = 100, *, offset=0, query="") -> list[Alert]:
+        if self._simulation is not None:
+            alerts = self._simulation.get_alerts()
+            query = query.strip().casefold()
+            if query:
+                alerts = [alert for alert in alerts if query in (alert.message + " " + alert.kind).casefold()]
+            return alerts[offset:offset + limit]
         with self._state_lock:
             context = self.get_alert_context()
             if context["network_id"] is None:
@@ -656,6 +747,9 @@ class Backend(BackendBase):
                 return repository.notification_target(identifier, group_id)
 
     def get_alert_cards(self, limit=100, *, offset=0, query=""):
+        if self._simulation is not None:
+            alerts = self.get_alerts(limit, offset=offset, query=query)
+            return [(alert, 1) for alert in alerts]
         with self._state_lock:
             context = self.get_alert_context()
 
@@ -675,6 +769,8 @@ class Backend(BackendBase):
 
     def get_alert_group(self, group_id, *, limit=100,
                         offset=0, context=None):
+        if self._simulation is not None:
+            return self.get_alerts(limit, offset=offset)
         with self._state_lock:
             current = self.get_alert_context()
 
@@ -693,6 +789,8 @@ class Backend(BackendBase):
                 ]
 
     def acknowledge_alert_group(self, group_id, *, context=None):
+        if self._simulation is not None:
+            return
         with self._state_lock:
             current = self.get_alert_context()
 
@@ -706,6 +804,8 @@ class Backend(BackendBase):
                 repository.acknowledge_alert_group(group_id)
 
     def acknowledge_alert(self, identifier, *, context=None):
+        if self._simulation is not None:
+            return
         with self._state_lock:
             current = self.get_alert_context()
             if current["network_id"] is None or (context is not None and context != current):
@@ -734,6 +834,8 @@ class Backend(BackendBase):
     # ------------------------------------------------------------------ lịch sử ping
     @storage_method
     def get_ping_history(self, target: str, minutes: int) -> list[PingResult]:
+        if self._simulation is not None:
+            return self._simulation.get_ping_history(target, minutes)
         if minutes < 0:
             raise ValueError("Khoảng thời gian lấy lịch sử ping không được âm.")
         return repository.get_pings(target, since=now() - timedelta(minutes=minutes), session_id=self._session_id if self._scoped and self._session_id else None)

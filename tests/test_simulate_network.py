@@ -57,3 +57,34 @@ def test_disconnected_device():
 
     assert len(result) == 1
     assert result[0].hostname == "Phone"
+
+
+def test_simulation_session_is_isolated_and_bounded():
+    from core.simulation import SimulationSession
+
+    session = SimulationSession(device_count=10)
+    assert 10 <= len(session.list_devices()) <= 300
+    stranger = session.add_stranger()
+    assert not stranger.trusted
+    assert session.get_alerts()
+
+    session.reset(300)
+    assert len(session.list_devices()) >= 300
+
+
+def test_simulation_scenarios_and_quick_check():
+    from core.simulation import SimulationSession
+
+    session = SimulationSession(device_count=50)
+    stable = session.run_scenario("stable")
+    assert stable["diagnosis"].verdict == "ok"
+
+    dns = session.run_scenario("dns_error")
+    assert dns["diagnosis"].verdict == "unknown"
+
+    web = session.run_scenario("web_error")
+    assert "HTTPS" in web["diagnosis"].text
+
+    steps = session.quick_check(timeout_ms=250)
+    assert [step.name for step in steps] == ["Router", "Internet", "DNS", "Web/HTTPS"]
+    assert all(step.status in {"ok", "error", "unknown"} for step in steps)

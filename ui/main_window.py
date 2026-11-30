@@ -16,7 +16,7 @@ from html import escape
 from pathlib import Path
 import math
 
-from PySide6.QtCore import QDateTime, Qt, Slot, QTimer, QTimeZone, QThreadPool, QSize
+from PySide6.QtCore import QDateTime, Qt, Slot, QTimer, QTimeZone, QThreadPool, QSize, QRunnable, QObject, Signal
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -241,6 +241,44 @@ class MainWindow(QMainWindow):
         main_layout = QVBoxLayout(central)
         main_layout.setContentsMargins(TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"])
         main_layout.setSpacing(TOKENS["space_12"])
+        self.simulation_banner = QFrame()
+        self.simulation_banner.setObjectName("simulationBanner")
+        self.simulation_banner.setStyleSheet(
+            "background: #fff1bd; border: 1px solid #d6a100;")
+        self.simulation_banner.hide()
+        simulation_layout = QHBoxLayout(self.simulation_banner)
+        simulation_layout.setContentsMargins(TOKENS["space_12"], TOKENS["space_6"], TOKENS["space_12"], TOKENS["space_6"])
+        simulation_layout.setSpacing(TOKENS["space_8"])
+        simulation_title = QLabel("CHẾ ĐỘ MÔ PHỎNG")
+        simulation_title.setStyleSheet("font-weight: 700;")
+        simulation_layout.addWidget(simulation_title)
+        self.simulation_device_count = QSpinBox()
+        self.simulation_device_count.setRange(10, 300)
+        self.simulation_device_count.setValue(50)
+        simulation_layout.addWidget(QLabel("Thiết bị giả"))
+        simulation_layout.addWidget(self.simulation_device_count)
+        self.simulation_scenario = QComboBox()
+        for key, label in (
+            ("stable", "Mạng ổn"),
+            ("stranger", "Thêm thiết bị lạ"),
+            ("router_mac", "Router đổi MAC"),
+            ("slow", "Mạng chậm"),
+            ("dns_error", "Lỗi DNS"),
+            ("web_error", "Web/HTTPS lỗi"),
+        ):
+            self.simulation_scenario.addItem(label, key)
+        simulation_layout.addWidget(self.simulation_scenario)
+        run_scenario = QPushButton("Chạy kịch bản")
+        run_scenario.clicked.connect(self.run_simulation_scenario)
+        simulation_layout.addWidget(run_scenario)
+        quick_check = QPushButton("Kiểm tra nhanh")
+        quick_check.clicked.connect(self.run_quick_check)
+        simulation_layout.addWidget(quick_check)
+        simulation_layout.addStretch()
+        self.simulation_exit = QPushButton("Thoát")
+        self.simulation_exit.clicked.connect(self.exit_simulation_mode)
+        simulation_layout.addWidget(self.simulation_exit)
+        main_layout.addWidget(self.simulation_banner)
         self.network_overview = QWidget()
         self.network_overview.setObjectName("networkOverview")
         overview_layout = QVBoxLayout(self.network_overview)
@@ -339,6 +377,8 @@ class MainWindow(QMainWindow):
         settings_menu = QMenu(self.settings_button)
         settings_menu.addAction("Cài đặt…", self.show_settings)
         settings_menu.addSeparator()
+        settings_menu.addAction("CHẾ ĐỘ MÔ PHỎNG…", self.enter_simulation_mode)
+        settings_menu.addSeparator()
         settings_menu.addAction("Sao lưu CSDL mạng hiện tại…", self.backup_database)
         settings_menu.addAction("Xem hồ sơ mạng / lịch sử cũ…", self.select_history)
         settings_menu.addSeparator()
@@ -386,6 +426,69 @@ class MainWindow(QMainWindow):
         self.refresh_diagnosis()
         self.on_network_refresh_changed(backend.get_refresh_status())
         self.on_scan_progress_changed(backend.get_scan_progress())
+
+    def enter_simulation_mode(self) -> None:
+        count = self.simulation_device_count.value()
+        self.backend.enter_simulation(count)
+        self.simulation_banner.show()
+        self._latest_diagnosis = self.backend.get_latest_diagnosis()
+        self._measurements = self.backend.get_latest_measurements()
+        self.refresh_devices()
+        self.refresh_alerts()
+        self.refresh_diagnosis()
+
+    def exit_simulation_mode(self) -> None:
+        self.backend.exit_simulation()
+        self.simulation_banner.hide()
+        self._latest_diagnosis = None
+        self._measurements = {}
+        self.refresh_devices()
+        self.refresh_alerts()
+        self.refresh_diagnosis()
+
+    def run_simulation_scenario(self) -> None:
+        key = self.simulation_scenario.currentData()
+        result = self.backend.run_simulation_scenario(key)
+        self._latest_diagnosis = result["diagnosis"]
+        self._measurements = self.backend.get_latest_measurements()
+        self.refresh_devices()
+        self.refresh_alerts()
+        self.refresh_diagnosis()
+
+    def run_quick_check(self) -> None:
+        class QuickCheckWorker(QObject, QRunnable):
+            finished = Signal(object)
+
+            def __init__(worker, backend, timeout):
+                QObject.__init__(worker)
+                QRunnable.__init__(worker)
+                worker.backend = backend
+                worker.timeout = timeout
+                worker.finished.connect(window.show_quick_check_result)
+
+            def run(worker) -> None:
+                worker.steps = worker.backend.run_quick_check(worker.timeout)
+                worker.finished.emit(worker.steps)
+
+        window = self
+        worker = QuickCheckWorker(self.backend, 2500)
+        QThreadPool.globalInstance().start(worker)
+
+    def show_quick_check_result(self, steps) -> None:
+        self.measurement_table.setRowCount(4)
+        for row, step in enumerate(steps):
+            text = f"{step.detail} · {step.elapsed_ms:.0f} ms"
+            self.measurement_table.setItem(row, 0, QTableWidgetItem(step.name))
+            self.measurement_table.setItem(row, 1, QTableWidgetItem("Mô phỏng"))
+            self.measurement_table.setItem(row, 2, QTableWidgetItem(
+                "—" if step.status == "unknown" else f"{step.elapsed_ms:.0f} ms"))
+            self.measurement_table.setItem(row, 3, QTableWidgetItem("—"))
+            item = QTableWidgetItem(text)
+            item.setForeground(QColor(
+                BADGES["success"][1] if step.status == "ok" else
+                BADGES["danger"][1] if step.status == "error" else
+                BADGES["pending"][1]))
+            self.measurement_table.setItem(row, 4, item)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
