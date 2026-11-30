@@ -35,9 +35,15 @@ class DeviceTable(LightTable):
     def configure_columns(self):
         header = self.horizontalHeader()
         header.setMinimumSectionSize(TOKENS["expander_width"])
-        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(QHeaderView.Interactive)
         header.setSectionResizeMode(Col.NAME, QHeaderView.Stretch)
-        for column, width in ((Col.TRUSTED, TOKENS["trust_width"]), (Col.EXPAND, TOKENS["expander_width"])):
+        for column, width in (
+            (Col.TYPE, 200),
+            (Col.STATUS, 190),
+            (Col.LAST_SEEN, 170),
+            (Col.TRUSTED, TOKENS["trust_width"]),
+            (Col.EXPAND, TOKENS["expander_width"]),
+        ):
             header.setSectionResizeMode(column, QHeaderView.Fixed)
             self.setColumnWidth(column, width)
 

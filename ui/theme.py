@@ -58,7 +58,7 @@ TOKENS = {
     "detail_row_height": 48, "detail_row_padding": 8, "detail_action_width": 112, "detail_action_inner_width": 90,
     "detail_caption_width": 235, "note_dot_size": 6,
     "cell_padding": 16, "stat_height": 72, "stat_content_height": 54, "overview_max_height": 148,
-    "overview_min_height": 92, "overview_height_base": 640,
+    "overview_min_height": 88, "overview_height_base": 640,
     "device_table_min_height": 160, "manufacturer_width": 140, "note_width": 100, "trust_width": 72, "expander_width": 40,
     "radius_card": 10, "radius_banner": 8, "radius_control": 7, "radius_small": 4,
     **{f"space_{n}": n for n in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 16, 18, 20, 24, 32)},

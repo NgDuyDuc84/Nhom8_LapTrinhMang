@@ -1386,16 +1386,21 @@ class MainWindow(QMainWindow):
         self._device_offset = 0
         self.on_scan_progress_changed(self.backend.get_scan_progress())
         if status.get("connected"):
+            connection_summary = (
+                f"Card: {status['name']} · IPv4: {status['ip']}/{status['netmask']} · "
+                f"Gateway: {status.get('gateway') or 'chưa có'}"
+            )
             self.connection_label.setText(
-                f"Card: <b style='color:{TOKENS['text']}'>{escape(status['name'])}</b> &nbsp; · &nbsp; "
-                f"IPv4: <b style='color:{TOKENS['text']}'>{escape(status['ip'])}/{escape(status['netmask'])}</b>"
-                f" &nbsp; · &nbsp; Gateway: <b style='color:{TOKENS['text']}'>{escape(status['gateway'] or 'chưa có')}</b>"
+                f"<b style='color:{TOKENS['text']}'>{escape(status['name'])}</b> · "
+                f"{escape(status['ip'])} · "
+                f"{escape(status.get('gateway') or 'chưa có')}"
             )
         elif self.backend.get_alert_context()["mode"] == "history":
             self.connection_label.setText("Đang xem hồ sơ lịch sử đã chọn; giám sát đang dừng.")
         else:
             self.connection_label.setText("Chưa có kết nối LAN hợp lệ; đang chờ kết nối.")
-        self.connection_label.setToolTip(self.connection_label.text())
+        self.connection_label.setToolTip(
+            connection_summary if status.get("connected") else self.connection_label.text())
         if hasattr(self, "trace_panel"):
             self.trace_panel.set_running(False)
             try:
