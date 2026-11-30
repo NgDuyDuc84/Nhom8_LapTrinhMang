@@ -239,6 +239,7 @@ class MainWindow(QMainWindow):
 
         central = QWidget()
         main_layout = QVBoxLayout(central)
+        self._main_layout = main_layout
         main_layout.setContentsMargins(TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"], TOKENS["space_0"])
         main_layout.setSpacing(TOKENS["space_12"])
         self.simulation_banner = QFrame()
@@ -278,7 +279,6 @@ class MainWindow(QMainWindow):
         self.simulation_exit = QPushButton("Thoát")
         self.simulation_exit.clicked.connect(self.exit_simulation_mode)
         simulation_layout.addWidget(self.simulation_exit)
-        main_layout.addWidget(self.simulation_banner)
         self.network_overview = QWidget()
         self.network_overview.setObjectName("networkOverview")
         overview_layout = QVBoxLayout(self.network_overview)
@@ -430,6 +430,8 @@ class MainWindow(QMainWindow):
     def enter_simulation_mode(self) -> None:
         count = self.simulation_device_count.value()
         self.backend.enter_simulation(count)
+        if self._main_layout.indexOf(self.simulation_banner) < 0:
+            self._main_layout.insertWidget(0, self.simulation_banner)
         self.simulation_banner.show()
         self._latest_diagnosis = self.backend.get_latest_diagnosis()
         self._measurements = self.backend.get_latest_measurements()
@@ -440,6 +442,7 @@ class MainWindow(QMainWindow):
     def exit_simulation_mode(self) -> None:
         self.backend.exit_simulation()
         self.simulation_banner.hide()
+        self._main_layout.removeWidget(self.simulation_banner)
         self._latest_diagnosis = None
         self._measurements = {}
         self.refresh_devices()

@@ -108,7 +108,7 @@ def test_tools_are_rehomed_without_automatic_navigation(layout_ui, monkeypatch):
     assert not any(button.text() == "Công cụ" for button in ui.findChildren(QPushButton))
     assert ui.settings_button.accessibleName() == "Cài đặt và dữ liệu"
     actions = [action.text() for action in ui.settings_button.menu().actions() if action.text()]
-    assert actions == ["Cài đặt…", "Sao lưu CSDL mạng hiện tại…", "Xem hồ sơ mạng / lịch sử cũ…"]
+    assert actions == ["Cài đặt…", "CHẾ ĐỘ MÔ PHỎNG…", "Sao lưu CSDL mạng hiện tại…", "Xem hồ sơ mạng / lịch sử cũ…"]
     assert ui.settings_button.menu().findChild(QPushButton, "restoreMenuAction")
     backend.run_traceroute = Mock()
     backend.run_wifi_scan = Mock()
