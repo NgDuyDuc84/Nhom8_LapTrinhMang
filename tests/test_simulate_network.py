@@ -70,6 +70,7 @@ def test_simulation_session_is_isolated_and_bounded():
 
     session.reset(300)
     assert len(session.list_devices()) >= 300
+    session.close()
 
 
 def test_simulation_scenarios_and_quick_check():
@@ -80,7 +81,7 @@ def test_simulation_scenarios_and_quick_check():
     assert stable["diagnosis"].verdict == "ok"
 
     dns = session.run_scenario("dns_error")
-    assert dns["diagnosis"].verdict == "unknown"
+    assert dns["diagnosis"].verdict == "dns_issue"
 
     web = session.run_scenario("web_error")
     assert "HTTPS" in web["diagnosis"].text
@@ -88,3 +89,4 @@ def test_simulation_scenarios_and_quick_check():
     steps = session.quick_check(timeout_ms=250)
     assert [step.name for step in steps] == ["Router", "Internet", "DNS", "Web/HTTPS"]
     assert all(step.status in {"ok", "error", "unknown"} for step in steps)
+    session.close()

@@ -84,11 +84,33 @@ _lock = threading.RLock()
 _connection: sqlite3.Connection | None = None
 _connections: dict[str, sqlite3.Connection] = {}
 _depth = threading.local()
+_temporary_paths: dict[str, Path] = {}
+
+
+def register_temporary_store(network: str, path: Path) -> None:
+    """Only explicitly registered simulation IDs may bypass normal profile paths."""
+    if not network.startswith("simulation:"):
+        raise ValueError("Kho tạm phải là kho mô phỏng.")
+    with _lock:
+        _temporary_paths[network] = path.resolve()
+
+
+def close_temporary_store(network: str) -> None:
+    global _connection
+    with _lock:
+        path = _temporary_paths.pop(network, None)
+        connection = _connections.pop(str(path), None) if path else None
+        if connection is not None:
+            connection.close()
+            if _connection is connection:
+                _connection = None
 
 
 def database_path() -> Path:
     from core.network_context import current_network
     network = current_network()
+    if network in _temporary_paths:
+        return _temporary_paths[network]
     base = Path(DB_PATH).resolve()
     if network == "legacy":
         return base

@@ -47,6 +47,35 @@ class _NeighborTable(C.Structure):
     _fields_ = [("NumEntries", W.ULONG), ("Table", NeighborRow * 1)]
 
 
+class _SocketAddress(C.Structure):
+    _fields_ = [("pointer", C.POINTER(SockaddrIn)), ("length", C.c_int)]
+
+
+class _DnsAddress(C.Structure):
+    pass
+
+
+_DnsAddress._fields_ = [("Length", W.ULONG), ("Reserved", W.ULONG),
+                       ("Next", C.POINTER(_DnsAddress)), ("Address", _SocketAddress)]
+
+
+def _dns_servers(pointer):
+    result, visited = [], set()
+    row = C.cast(pointer, C.POINTER(_DnsAddress))
+    while row and len(visited) < 64:
+        address = C.addressof(row.contents)
+        if address in visited:
+            break
+        visited.add(address)
+        item = row.contents.Address
+        if item.pointer and item.length >= C.sizeof(SockaddrIn):
+            ip = item.pointer.contents
+            if ip.family == socket.AF_INET:
+                result.append(socket.inet_ntoa(bytes(ip.address)))
+        row = row.contents.Next
+    return tuple(dict.fromkeys(result))
+
+
 @dataclass(frozen=True)
 class Adapter:
     index: int
@@ -55,6 +84,7 @@ class Adapter:
     mac: str
     guid: str
     up: bool
+    dns_servers: tuple[str, ...] = ()
 
 
 def _library():
@@ -74,7 +104,7 @@ def adapters() -> list[Adapter]:
     for _ in range(3):
         buffer = C.create_string_buffer(size.value)
         head = C.cast(buffer, C.POINTER(_Adapter))
-        code = func(socket.AF_INET, 0x2 | 0x4 | 0x8, None, head, C.byref(size))
+        code = func(socket.AF_INET, 0x2 | 0x4, None, head, C.byref(size))
         if code == 111:  # ERROR_BUFFER_OVERFLOW: card có thể thay đổi giữa hai lần gọi.
             continue
         if code == 232:  # ERROR_NO_DATA
@@ -89,6 +119,7 @@ def adapters() -> list[Adapter]:
                 bytes(row.PhysicalAddress[:min(8, row.PhysicalAddressLength)]).hex(":"),
                 (row.AdapterName or b"").decode("ascii", errors="replace").strip("{}").lower(),
                 row.OperStatus == 1,
+                _dns_servers(row.DnsServer),
             ))
             head = row.Next
         return result

@@ -312,6 +312,9 @@ class LightTableDelegate(QStyledItemDelegate):
             color = TOKENS["value"] if text in ("", "—", "Chưa xác định") else (
                 TOKENS["value"] if (table.objectName() == "deviceTable" and index.column() == Col.LAST_SEEN) else TEXT
             )
+            foreground = index.data(Qt.ForegroundRole)
+            if table.objectName() != "deviceTable" and foreground is not None and foreground.style() != Qt.NoBrush:
+                color = foreground.color().name()
             font = QFont(option.font)
             painter.setFont(font)
             painter.setPen(QColor(color))

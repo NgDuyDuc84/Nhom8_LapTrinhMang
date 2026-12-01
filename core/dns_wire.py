@@ -55,7 +55,7 @@ def records(payload: bytes):
         value = None
         if kind == 1 and size == 4:
             value = socket.inet_ntoa(payload[offset:end])
-        elif kind in (12, 33):
+        elif kind in (5, 12, 33):
             start = offset + (6 if kind == 33 else 0)
             if start >= end:
                 raise ValueError("Tên record DNS bị cắt")

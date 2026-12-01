@@ -108,7 +108,8 @@ class Diagnosis:
     """Kết luận chẩn đoán mạng.
 
     ``verdict`` nhận ``"ok"``, ``"home_issue"``, ``"isp_issue"``, ``"internet_issue"``
-    hoặc ``"unknown"``. ``text`` là câu giải thích tiếng Việt cho người dùng.
+    hoặc ``"unknown"``; kiểm tra nhanh bổ sung ``"dns_slow"``, ``"dns_issue"``,
+    ``"web_issue"``. ``text`` là câu giải thích tiếng Việt cho người dùng.
     """
 
     verdict: str

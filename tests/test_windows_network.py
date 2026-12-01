@@ -89,3 +89,23 @@ def test_adapter_buffer_growth_and_unicode_names(library):
     assert len(calls) == 2 and len(result) == 1
     assert result[0].name == "Wi-Fi phòng khách" and result[0].mac == "00:11:22:33:44:55"
     assert result[0].guid == "12345678-1234-1234-1234-123456789abc" and result[0].up
+
+
+def test_adapter_includes_configured_ipv4_dns_servers(library):
+    row = native._Adapter()
+    row.IfIndex = 7
+    row.OperStatus = 1
+    ip = native.SockaddrIn()
+    ip.family = native.socket.AF_INET
+    ip.address[:] = b"\xc0\xa8\x01\x01"
+    dns = native._DnsAddress()
+    dns.Length = C.sizeof(dns)
+    dns.Address.pointer = C.pointer(ip)
+    dns.Address.length = C.sizeof(ip)
+    row.DnsServer = C.cast(C.pointer(dns), C.c_void_p).value
+    def get(family, flags, reserved, pointer, size):
+        assert flags & 0x8 == 0  # GAA_FLAG_SKIP_DNS_SERVER must not be used.
+        C.memmove(pointer, C.byref(row), C.sizeof(row))
+        return 0
+    library.GetAdaptersAddresses.side_effect = get
+    assert native.adapters()[0].dns_servers == ("192.168.1.1",)

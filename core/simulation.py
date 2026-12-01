@@ -1,254 +1,252 @@
-"""Session mo phong mang, khong tao packet va khong ghi CSDL."""
-
+"""Synthetic inputs processed by the real scan, ARP and diagnosis services."""
 from __future__ import annotations
 
-import ipaddress
-import random
-import threading
-import time
-from dataclasses import dataclass
+from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import asdict
 from datetime import timedelta
+import ipaddress
+from pathlib import Path
+import tempfile
+import threading
+from uuid import uuid4
 
-from models import Alert, Diagnosis, Device, PingResult, now
+from config import DIAG_MIN_SAMPLES, DIAG_STABLE_WINDOWS
+from core.arp_listener import ArpObservation
+from core.arp_scanner import ScanEntry, ScanResult
+from core.diagnosis import diagnose_checks
+from core.interfaces import NetInterface
+from core.network_checks import DNSAnswer, HTTPAnswer, ProbeTimeout, QuickCheckStep, run_quick_check
+from core.network_context import network_scope
+from db import database, repository
+from models import Hop, now
+from services import baseline
+from services.alerts import ArpAnomalyDetector
+from services.ping_monitor import PingMonitor
+from services.scan_loop import ScanLoop
 
+__all__ = ["SCENARIOS", "SimulationSession", "QuickCheckStep"]
 
 SCENARIOS = {
-    "stable": "Mạng ổn",
-    "stranger": "Thiết bị lạ",
-    "router_mac": "Router đổi MAC",
-    "slow": "Mạng chậm",
-    "dns_error": "Lỗi DNS",
+    "stable": "Mạng ổn", "stranger": "Thiết bị lạ", "router_mac": "Router đổi MAC",
+    "slow": "Mạng chậm", "dns_slow": "DNS chậm", "dns_error": "Lỗi DNS",
     "web_error": "Không truy cập được Web",
 }
 
 
-@dataclass
-class QuickCheckStep:
-    name: str
-    status: str = "pending"
-    detail: str = ""
-    elapsed_ms: float = 0.0
-
-
 class SimulationSession:
-    """Du lieu va trang thai mo phong dung rieng, co the tao lap lai."""
-
-    def __init__(self, device_count: int = 50, seed: int = 8400) -> None:
+    def __init__(self, device_count=50, seed=8400):
         self._lock = threading.RLock()
-        self._random = random.Random(seed)
-        self._devices: dict[str, Device] = {}
-        self._alerts: list[Alert] = []
-        self._diagnoses: list[Diagnosis] = []
-        self._pings: dict[str, list[PingResult]] = {"router": [], "isp": [], "external": []}
-        self._measurements: dict = {}
-        self._slow = False
-        self._dns = "ok"
-        self._web = "ok"
-        self._router_ip = "192.168.50.1"
-        self._router_mac = "aa:bb:cc:00:50:01"
-        self.reset(device_count)
+        self._closed = False
+        self.seed = int(seed)
+        self.network = "simulation:" + uuid4().hex
+        self._temporary_root = Path(tempfile.gettempdir()).resolve()
+        self._temporary = tempfile.TemporaryDirectory(prefix="netguard-simulation-", dir=self._temporary_root)
+        self.path = Path(self._temporary.name).resolve()
+        assert self.path.is_relative_to(self._temporary_root)
+        database.register_temporary_store(self.network, self.path / "simulation.db")
+        self.iface = NetInterface("Mạng mô phỏng", "Dữ liệu demo", "192.168.50.10", "255.255.254.0",
+                                  "192.168.50.1", "02:84:00:00:00:00", False, True,
+                                  profile_id="simulation", adapter_id=self.network)
+        try:
+            self.reset(device_count)
+        except Exception:
+            self.close()
+            raise
 
-    def reset(self, device_count: int = 50) -> None:
-        device_count = max(10, min(300, int(device_count)))
+    @contextmanager
+    def scope(self):
         with self._lock:
-            self._random.seed(device_count * 8400)
-            self._devices = {}
-            self._alerts = []
-            self._diagnoses = []
-            self._pings = {"router": [], "isp": [], "external": []}
-            self._measurements = {}
+            if self._closed:
+                raise RuntimeError("Phiên mô phỏng đã đóng.")
+            with network_scope(self.network):
+                yield
+
+    def close(self):
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            database.close_temporary_store(self.network)
+            assert self.path.is_relative_to(self._temporary_root)
+            self._temporary.cleanup()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    def reset(self, device_count=50):
+        with self.scope():
+            self.device_count = max(10, min(300, int(device_count)))
+            # Reset only this session's registered temporary database.
+            with database.transaction() as connection:
+                tables = [row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+                for table in tables:
+                    connection.execute('DELETE FROM "' + table.replace('"', '""') + '"')
             self._slow = False
-            self._dns = "ok"
-            self._web = "ok"
-            self._router_mac = "aa:bb:cc:00:50:01"
-            for index in range(device_count):
-                mac = f"02:84:{index // 256:02x}:{index % 256:02x}:00:{index % 10:02x}"
-                ip = str(ipaddress.IPv4Address(int(ipaddress.IPv4Address("192.168.50.10")) + index))
-                device = Device(ip, mac, name=f"Thiết bị giả #{index + 1}",
-                                vendor="Thiết bị mô phỏng", online=True,
-                                trusted=index % 7 == 0, is_self=index == 0)
-                self._devices[mac] = device
-            self._router = Device(self._router_ip, self._router_mac, name="Router mô phỏng",
-                                  online=True, trusted=True)
-            self._devices[self._router_mac] = self._router
+            self._dns = self._web = "ok"
+            self._latest_diagnosis = None
+            self._measurements = {}
+            self._router_mac = "02:84:ff:00:00:01"
+            self._strangers = 0
+            self._entries = [ScanEntry(self.iface.gateway, self._router_mac)]
+            for index in range(self.device_count - 1):
+                ip = str(ipaddress.IPv4Address(self.iface.ip) + index)
+                mac = f"02:84:{index // 256:02x}:{index % 256:02x}:00:00"
+                self._entries.append(ScanEntry(ip, mac, index == 0))
+            self._session_id = repository.start_session(asdict(self.iface))
+            self.scanner = ScanLoop(scanner=self._scan_inputs, interface_resolver=lambda: self.iface,
+                                    session_provider=lambda: self._session_id)
+            self.scanner.scan_once()
+            for index, device in enumerate(repository.list_devices()):
+                repository.set_trusted(device.mac, True)
+                repository.set_name_note(device.mac, "Router mô phỏng" if device.ip == self.iface.gateway
+                                         else f"Thiết bị giả #{index + 1}", "")
+            baseline.finish_baseline()
+            repository.set_meta("gateway_mac", self._router_mac)
+            self.detector = ArpAnomalyDetector(self.iface.gateway, repository.list_devices(),
+                                               subnet=f"{self.iface.ip}/{self.iface.netmask}")
+            self.monitor = PingMonitor(pinger=self._ping, interface_resolver=lambda: self.iface,
+                                       session_provider=lambda: self._session_id,
+                                       on_diagnosis=self._record_diagnosis)
+            self.monitor._set_interface(self.iface)
+            self.monitor._isp_ip = "192.0.2.1"
+            self.measure_once()
 
-    def list_devices(self) -> list[Device]:
-        with self._lock:
-            return [Device(**vars(device)) for device in self._devices.values()]
+    def _scan_inputs(self, iface):
+        return ScanResult(list(self._entries), targets=[e.ip for e in self._entries],
+                          total_hosts=len(self._entries), offset=0, end_offset=len(self._entries),
+                          network="192.168.50.0/23")
 
-    def set_trusted(self, mac: str, trusted: bool) -> None:
-        with self._lock:
-            if mac.lower() in self._devices:
-                self._devices[mac.lower()].trusted = trusted
+    def list_devices(self):
+        with self.scope():
+            return repository.list_devices()
 
-    def rename(self, mac: str, name: str, note: str) -> None:
-        with self._lock:
-            if mac.lower() in self._devices:
-                self._devices[mac.lower()].name = name
-                self._devices[mac.lower()].note = note
+    def set_trusted(self, mac, trusted):
+        with self.scope():
+            repository.set_trusted(mac, trusted)
 
-    def get_alerts(self) -> list[Alert]:
-        with self._lock:
-            return list(reversed(self._alerts))
+    def rename(self, mac, name, note):
+        with self.scope():
+            repository.set_name_note(mac, name, note)
 
-    def add_stranger(self) -> Device:
-        with self._lock:
-            index = len([d for d in self._devices.values() if d.mac.startswith("de:ad")])
-            mac = f"de:ad:{index:02x}:84:50:{index:02x}"
-            device = Device(f"192.168.50.{200 + index}", mac, name="Thiết bị lạ mô phỏng",
-                            online=True, trusted=False, randomized_mac=index % 2 == 0)
-            self._devices[mac] = device
-            alert = Alert("warning",
-                          f'Thiết bị chưa tin cậy "Thiết bị lạ mô phỏng" (MAC {mac}) vừa xuất hiện trong mạng.',
-                          device_mac=mac, kind="stranger")
-            self._alerts.append(alert)
-            return device
+    def get_alerts(self):
+        with self.scope():
+            return repository.list_alerts(1000)
 
-    def change_router_mac(self) -> list[Alert]:
-        with self._lock:
-            old = self._router_mac
-            new = "aa:bb:cc:dd:50:99"
-            self._devices.pop(old, None)
+    def add_stranger(self):
+        with self.scope():
+            self._strangers += 1
+            index = self._strangers
+            mac = f"02:de:{self.seed % 256:02x}:{index // 256:02x}:{index % 256:02x}:01"
+            ip = str(ipaddress.IPv4Address("192.168.51.100") + index)
+            self._entries.append(ScanEntry(ip, mac))
+            self.scanner.scan_once()
+            repository.set_name_note(mac, "Thiết bị lạ mô phỏng", "")
+            return repository.get_device(mac)
+
+    def change_router_mac(self):
+        with self.scope():
+            before = {a.id for a in self.get_alerts()}
+            new = "02:84:ff:dd:50:99"
+            self._entries[0] = ScanEntry(self.iface.gateway, new)
+            for _ in range(2):
+                observation = ArpObservation(self.iface.gateway, new, 2, False, now())
+                repository.record_observation(observation.ip, observation.mac, observation.ts, self._session_id)
+                self.detector.observe(observation)
+            self.scanner.scan_once()
             self._router_mac = new
-            self._router = Device(self._router_ip, new, name="Router mô phỏng",
-                                  online=True, trusted=True)
-            self._devices[new] = self._router
-            alerts = [Alert(
-                "danger",
-                f"Địa chỉ gateway {self._router_ip} đang được MAC {new} sử dụng thay cho MAC {old}.",
-                new,
-                kind="gateway_change",
-            )]
-            self._alerts.extend(alerts)
-            return alerts
+            return [a for a in self.get_alerts() if a.id not in before]
 
-    def set_slow(self, slow: bool) -> None:
+    def set_slow(self, slow):
         self._slow = bool(slow)
 
-    def run_scenario(self, name: str) -> dict:
-        name = name if name in SCENARIOS else "stable"
-        alerts: list[Alert] = []
-        if name == "stranger":
-            alerts = [Alert("warning",
-                            f'Thiết bị chưa tin cậy "Thiết bị lạ mô phỏng" vừa xuất hiện.',
-                            kind="stranger")]
-            self._alerts.extend(alerts)
-        elif name == "router_mac":
-            alerts = self.change_router_mac()
-        elif name == "slow":
-            self.set_slow(True)
-            self._dns = "slow"
-        elif name == "dns_error":
-            self._dns = "error"
-        elif name == "web_error":
-            self._web = "error"
-        else:
-            self._slow = False
-            self._dns = "ok"
-            self._web = "ok"
-        diagnosis = self.measure_once()
-        return {"alerts": alerts, "diagnosis": diagnosis}
+    def _ping(self, address, timeout, *, source=None):
+        if address == self.iface.gateway:
+            return 5.0
+        return None if self._slow and address == "1.1.1.1" else 15.0
 
-    def measure_once(self) -> Diagnosis:
-        now_ms = time.monotonic()
-        base = 650.0 if self._slow else 5.0
-        values = {
-            "router": base * 0.35,
-            "isp": base * 0.7,
-            "external": base,
-        }
-        ts = now()
-        for target, rtt in values.items():
-            result = PingResult(target, rtt if rtt < 500 else None,
-                                100.0 if rtt >= 500 else 0.0,
-                                ts=ts, address=("192.168.50.1" if target == "router" else "1.1.1.1"),
-                                status="timeout" if rtt >= 500 else "ok")
-            self._pings[target].append(result)
-            self._pings[target] = self._pings[target][-30:]
-        if self._slow:
-            diagnosis = Diagnosis("internet_issue",
-                                  "Mô phỏng: mạng chậm ở đường ra Internet; DNS có thể vẫn phản hồi.")
-        else:
-            diagnosis = Diagnosis("ok",
-                                  "Mô phỏng: router, Internet, DNS và Web đang phản hồi tốt.")
+    def _dns_probe(self, resolver, host, timeout, source):
         if self._dns == "error":
-            diagnosis = Diagnosis("unknown",
-                                  "Mô phỏng: DNS lỗi; chưa thể xác định tên miền.")
-        elif self._dns == "slow":
-            diagnosis = Diagnosis("internet_issue",
-                                  "Mô phỏng: DNS phản hồi chậm; kiểm tra resolver và đường ra DNS.")
+            raise ProbeTimeout("DNS không phản hồi", timeout * 1000)
+        elapsed = 600.0 if self._dns == "slow" else 12.0
+        if elapsed > timeout * 1000:
+            raise ProbeTimeout("DNS hết thời hạn", timeout * 1000)
+        return DNSAnswer(("192.0.2.80",), elapsed)
+
+    def _https_probe(self, host, address, timeout, source):
         if self._web == "error":
-            diagnosis = Diagnosis("internet_issue",
-                                  "Mô phỏng: Internet/DNS có thể hoạt động nhưng HTTPS không truy cập được.")
-        self._diagnoses.append(diagnosis)
-        self._diagnoses = self._diagnoses[-500:]
-        self._measurements = {
-            "ts": ts,
-            "results": {
-                target: self._pings[target][-1] if self._pings[target] else None
-                for target in ("router", "isp", "external")
-            },
-            "status": {target: "Mô phỏng" for target in ("router", "isp", "external")},
-            "addresses": {
-                "router": "192.168.50.1",
-                "isp": "10.0.0.1",
-                "external": "1.1.1.1",
-            },
-        }
-        return diagnosis
+            raise ConnectionRefusedError("Không kết nối được HTTPS")
+        if self._slow:
+            raise ProbeTimeout("Đường ra Internet hết thời hạn", timeout * 1000)
+        return HTTPAnswer(200, 45.0)
 
-    def get_latest_measurements(self) -> dict:
-        with self._lock:
-            return dict(self._measurements)
+    def _record_diagnosis(self, diagnosis):
+        repository.add_diagnosis(diagnosis, self._session_id)
+        self._latest_diagnosis = diagnosis
 
-    def get_latest_diagnosis(self) -> Diagnosis | None:
-        with self._lock:
-            return self._diagnoses[-1] if self._diagnoses else None
+    def measure_once(self):
+        with self.scope():
+            for _ in range(DIAG_MIN_SAMPLES + DIAG_STABLE_WINDOWS):
+                self.monitor._cycle()
+            self._measurements = {
+                "ts": now(), "results": {target: repository.get_pings(target, now() - timedelta(minutes=30))[-1]
+                                          for target in ("router", "isp", "external")},
+                "status": dict(self.monitor.target_status), "addresses": self.monitor.addresses,
+            }
+            self.quick_check()
+            return self._latest_diagnosis
 
-    def get_ping_history(self, target: str, minutes: int) -> list[PingResult]:
-        cutoff = now() - timedelta(minutes=max(1, minutes))
-        with self._lock:
-            return [p for p in self._pings.get(target, []) if p.ts >= cutoff]
+    def run_scenario(self, name):
+        if name not in SCENARIOS:
+            raise ValueError("Kịch bản mô phỏng không hợp lệ.")
+        with self.scope():
+            self.reset(self.device_count)
+            if name == "stranger":
+                self.add_stranger()
+            elif name == "router_mac":
+                self.change_router_mac()
+            elif name == "slow":
+                self._slow = True
+            elif name in ("dns_error", "dns_slow"):
+                self._dns = "error" if name == "dns_error" else "slow"
+            elif name == "web_error":
+                self._web = "error"
+            diagnosis = self.measure_once()
+            return {"alerts": self.get_alerts(), "diagnosis": diagnosis}
 
-    def quick_check(self, timeout_ms: int = 2500) -> list[QuickCheckStep]:
-        """Chay tung buoc co gioi han va khong gui packet ra LAN."""
-        timeout = max(100, int(timeout_ms)) / 1000.0
-        steps = [
-            QuickCheckStep("Router"),
-            QuickCheckStep("Internet"),
-            QuickCheckStep("DNS"),
-            QuickCheckStep("Web/HTTPS"),
-        ]
-        started = time.monotonic()
-        for step in steps:
-            step_started = time.monotonic()
-            time.sleep(min(0.02, timeout))
-            elapsed = (time.monotonic() - step_started) * 1000.0
-            step.elapsed_ms = elapsed
-            if elapsed > timeout * 1000.0:
-                step.status = "unknown"
-                step.detail = "Hết thời hạn"
-            elif step.name == "Router":
-                step.status = "ok"
-                step.detail = "Router mô phỏng phản hồi"
-            elif step.name == "Internet":
-                step.status = "ok" if not self._slow else "error"
-                step.detail = "Internet ổn" if not self._slow else "Không truy cập Internet"
-            elif step.name == "DNS":
-                if self._dns == "error":
-                    step.status = "error"
-                    step.detail = "DNS lỗi"
-                elif self._dns == "slow":
-                    step.status = "error"
-                    step.detail = "DNS phản hồi chậm"
-                else:
-                    step.status = "ok"
-                    step.detail = "DNS phản hồi"
-            else:
-                if self._web == "error":
-                    step.status = "error"
-                    step.detail = "HTTPS không truy cập được"
-                else:
-                    step.status = "ok"
-                    step.detail = "HTTPS hoạt động"
-        return steps
+    def quick_check(self, timeout_ms=800, *, on_step=None, cancel=None):
+        # Probes never touch storage. Release the session lock so queued GUI
+        # progress can read histories between steps instead of blocking on I/O.
+        steps = run_quick_check(self.iface, timeout_ms, on_step=on_step, cancel=cancel,
+                                pinger=self._ping, dns_probe=self._dns_probe, https_probe=self._https_probe,
+                                resolvers=("192.0.2.53",))
+        with self.scope():
+            if cancel is not None and cancel.is_set():
+                return steps
+            self._measurements["checks"] = steps
+            diagnosis = diagnose_checks(steps)
+            self._record_diagnosis(diagnosis)
+            return steps
+
+    def get_latest_measurements(self):
+        with self.scope():
+            return deepcopy(self._measurements)
+
+    def get_latest_diagnosis(self):
+        with self.scope():
+            return self._latest_diagnosis
+
+    def get_ping_history(self, target, minutes):
+        with self.scope():
+            return repository.get_pings(target, now() - timedelta(minutes=max(0, minutes)))
+
+    def traceroute(self):
+        with self.scope():
+            hops = [Hop(1, self.iface.gateway, 5.0), Hop(2, "192.0.2.1", 15.0),
+                    Hop(3, "1.1.1.1", None if self._slow else 15.0)]
+            repository.add_route(hops, self._session_id)
+            return hops

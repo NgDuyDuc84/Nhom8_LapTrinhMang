@@ -19,4 +19,5 @@ def device_status_label(status):
 
 def verdict_label(code):
     return {"ok": "Ổn định", "home_issue": "Nghi vấn LAN / router", "isp_issue": "Nghi vấn đường sau gateway",
-            "internet_issue": "Nghi vấn đích ngoài", "unknown": "Chưa đủ dữ liệu"}.get(code, code)
+            "internet_issue": "Nghi vấn đích ngoài", "dns_issue": "DNS lỗi", "dns_slow": "DNS chậm",
+            "web_issue": "Không truy cập được Web", "unknown": "Chưa đủ dữ liệu"}.get(code, code)

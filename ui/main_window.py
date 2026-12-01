@@ -15,8 +15,9 @@ from models import now
 from html import escape
 from pathlib import Path
 import math
+import threading
 
-from PySide6.QtCore import QDateTime, Qt, Slot, QTimer, QTimeZone, QThreadPool, QSize, QRunnable, QObject, Signal
+from PySide6.QtCore import QDateTime, Qt, Slot, QTimer, QTimeZone, QThreadPool, QSize
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -56,6 +57,7 @@ from PySide6.QtWidgets import (
 
 from ui.formatting import fmt_ms, device_status_label, verdict_label
 from ui.diagnostic_tools import TracePanel, WifiPanel
+from ui.network_tasks import NetworkTask
 from ui.history_views import read_route_history
 from ui.alert_widgets import AlertRow, alert_presentation
 from ui.report_preview import PreviewJob, ReportPreview, ReportStatus
@@ -151,6 +153,7 @@ class MainWindow(QMainWindow):
         from ui.desktop_notifications import DesktopNotifications
         from core.settings import load, DEFAULTS
         self.notifications = DesktopNotifications(self)
+        self._notification_context = backend.get_alert_context()
         try:
             self.notification_values = load()
         except (OSError, ValueError, TypeError):
@@ -182,6 +185,12 @@ class MainWindow(QMainWindow):
         self._network_refresh_request_id = 0
         self._latest_diagnosis = backend.get_latest_diagnosis()
         self._measurements = backend.get_latest_measurements()
+        self._network_pool = QThreadPool(self)
+        self._network_pool.setMaxThreadCount(1)
+        self._network_task_request = 0
+        self._network_task_running = False
+        self._network_task_cancel = threading.Event()
+        self._quick_steps = []
 
         from core import network_mode
         self.setWindowTitle("NetGuard Full - Giám sát mạng LAN" if network_mode.PACKET_CAPTURE else
@@ -245,7 +254,7 @@ class MainWindow(QMainWindow):
         self.simulation_banner = QFrame()
         self.simulation_banner.setObjectName("simulationBanner")
         self.simulation_banner.setStyleSheet(
-            "background: #fff1bd; border: 1px solid #d6a100;")
+            "QFrame#simulationBanner { background: #fff1bd; border: 1px solid #d6a100; }")
         self.simulation_banner.hide()
         simulation_layout = QHBoxLayout(self.simulation_banner)
         simulation_layout.setContentsMargins(TOKENS["space_12"], TOKENS["space_6"], TOKENS["space_12"], TOKENS["space_6"])
@@ -264,17 +273,18 @@ class MainWindow(QMainWindow):
             ("stranger", "Thêm thiết bị lạ"),
             ("router_mac", "Router đổi MAC"),
             ("slow", "Mạng chậm"),
+            ("dns_slow", "DNS chậm"),
             ("dns_error", "Lỗi DNS"),
             ("web_error", "Web/HTTPS lỗi"),
         ):
             self.simulation_scenario.addItem(label, key)
         simulation_layout.addWidget(self.simulation_scenario)
-        run_scenario = QPushButton("Chạy kịch bản")
-        run_scenario.clicked.connect(self.run_simulation_scenario)
-        simulation_layout.addWidget(run_scenario)
-        quick_check = QPushButton("Kiểm tra nhanh")
-        quick_check.clicked.connect(self.run_quick_check)
-        simulation_layout.addWidget(quick_check)
+        self.simulation_run = QPushButton("Chạy kịch bản")
+        self.simulation_run.clicked.connect(self.run_simulation_scenario)
+        simulation_layout.addWidget(self.simulation_run)
+        self.simulation_reset = QPushButton("Tạo lại")
+        self.simulation_reset.clicked.connect(self.enter_simulation_mode)
+        simulation_layout.addWidget(self.simulation_reset)
         simulation_layout.addStretch()
         self.simulation_exit = QPushButton("Thoát")
         self.simulation_exit.clicked.connect(self.exit_simulation_mode)
@@ -429,69 +439,110 @@ class MainWindow(QMainWindow):
 
     def enter_simulation_mode(self) -> None:
         count = self.simulation_device_count.value()
-        self.backend.enter_simulation(count)
+        self._start_network_task("simulation", lambda progress: self.backend.enter_simulation(count))
+
+    def _sync_simulation_mode(self):
+        active = self.backend.get_alert_context()["mode"] == "simulation"
         if self._main_layout.indexOf(self.simulation_banner) < 0:
             self._main_layout.insertWidget(0, self.simulation_banner)
-        self.simulation_banner.show()
+        self.simulation_banner.setVisible(active)
+        if not active:
+            self._main_layout.removeWidget(self.simulation_banner)
         self._latest_diagnosis = self.backend.get_latest_diagnosis()
         self._measurements = self.backend.get_latest_measurements()
+        self._quick_steps = []
+        self.on_scan_progress_changed(self.backend.get_scan_progress())
         self.refresh_devices()
         self.refresh_alerts()
         self.refresh_diagnosis()
+        self._schedule_report_preview()
 
     def exit_simulation_mode(self) -> None:
-        self.backend.exit_simulation()
-        self.simulation_banner.hide()
-        self._main_layout.removeWidget(self.simulation_banner)
-        self._latest_diagnosis = None
-        self._measurements = {}
-        self.refresh_devices()
-        self.refresh_alerts()
-        self.refresh_diagnosis()
+        self._network_task_cancel.set()
+        if self._network_task_running:
+            self._exit_after_task = True
+            return
+        self._start_network_task("simulation", lambda progress: self.backend.exit_simulation())
 
     def run_simulation_scenario(self) -> None:
         key = self.simulation_scenario.currentData()
-        result = self.backend.run_simulation_scenario(key)
-        self._latest_diagnosis = result["diagnosis"]
-        self._measurements = self.backend.get_latest_measurements()
-        self.refresh_devices()
-        self.refresh_alerts()
-        self.refresh_diagnosis()
+        count = self.simulation_device_count.value()
+        def work(progress):
+            if self.backend._simulation.device_count != count:
+                self.backend.enter_simulation(count)
+            return self.backend.run_simulation_scenario(key)
+        self._start_network_task("scenario", work)
 
     def run_quick_check(self) -> None:
-        class QuickCheckWorker(QObject, QRunnable):
-            finished = Signal(object)
+        if self._network_task_running:
+            return
+        self._quick_steps = []
+        self._measurements = {**self._measurements, "checks": []}
+        self.refresh_diagnosis()
+        timeout = self.quick_timeout.value()
+        self._start_network_task("quick", lambda progress: self.backend.run_quick_check(
+            timeout, on_step=progress, cancel=self._network_task_cancel))
 
-            def __init__(worker, backend, timeout):
-                QObject.__init__(worker)
-                QRunnable.__init__(worker)
-                worker.backend = backend
-                worker.timeout = timeout
-                worker.finished.connect(window.show_quick_check_result)
+    def _start_network_task(self, kind, work):
+        if self._network_task_running:
+            return
+        self._network_task_running = True
+        self._network_task_request += 1
+        self._network_task_cancel = threading.Event()
+        context = self.backend.get_connection_status()
+        job = NetworkTask(self._network_task_request, kind, context, work)
+        job.signals.progress.connect(self._on_network_task_progress)
+        job.signals.finished.connect(self._on_network_task_finished)
+        self._network_job = job
+        self._set_network_controls(False)
+        self.statusBar().showMessage("Đang kiểm tra từng bước…" if kind == "quick" else "Đang chuẩn bị dữ liệu…")
+        self._network_pool.start(job)
 
-            def run(worker) -> None:
-                worker.steps = worker.backend.run_quick_check(worker.timeout)
-                worker.finished.emit(worker.steps)
+    def _set_network_controls(self, enabled):
+        for control in (self.quick_check_button, self.quick_timeout, self.simulation_run,
+                        self.simulation_reset, self.simulation_device_count, self.simulation_scenario,
+                        self.refresh_action, self.settings_button, self.trust_action,
+                        self.trust_all_action, self.rename_action,
+                        self.trace_panel.run_button, self.wifi_panel.run_button):
+            control.setEnabled(enabled)
+        self.quick_check_button.setText("Kiểm tra nhanh" if enabled else "Đang chạy…")
 
-        window = self
-        worker = QuickCheckWorker(self.backend, 2500)
-        QThreadPool.globalInstance().start(worker)
+    @Slot(object)
+    def _on_network_task_progress(self, payload):
+        if (payload["request"] != self._network_task_request or self._network_task_cancel.is_set()
+                or payload["context"] != self.backend.get_connection_status()):
+            return
+        self._quick_steps.append(payload["step"])
+        self.show_quick_check_result(self._quick_steps)
+
+    @Slot(object)
+    def _on_network_task_finished(self, payload):
+        if payload["request"] != self._network_task_request:
+            return
+        self._network_task_running = False
+        self._set_network_controls(True)
+        if getattr(self, "_close_after_task", False):
+            self._is_exiting = True
+            self.close()
+            return
+        if getattr(self, "_exit_after_task", False):
+            self._exit_after_task = False
+            self.exit_simulation_mode()
+            return
+        if payload.get("error"):
+            self.statusBar().showMessage(payload["error"], 15000)
+            return
+        if payload["kind"] == "quick" and (self._network_task_cancel.is_set()
+                or payload["context"] != self.backend.get_connection_status()):
+            return
+        self._sync_simulation_mode()
+        self.statusBar().showMessage("Đã kiểm tra xong từng bước." if payload["kind"] == "quick"
+                                     else "Đã cập nhật chế độ và dữ liệu.", 5000)
 
     def show_quick_check_result(self, steps) -> None:
-        self.measurement_table.setRowCount(4)
-        for row, step in enumerate(steps):
-            text = f"{step.detail} · {step.elapsed_ms:.0f} ms"
-            self.measurement_table.setItem(row, 0, QTableWidgetItem(step.name))
-            self.measurement_table.setItem(row, 1, QTableWidgetItem("Mô phỏng"))
-            self.measurement_table.setItem(row, 2, QTableWidgetItem(
-                "—" if step.status == "unknown" else f"{step.elapsed_ms:.0f} ms"))
-            self.measurement_table.setItem(row, 3, QTableWidgetItem("—"))
-            item = QTableWidgetItem(text)
-            item.setForeground(QColor(
-                BADGES["success"][1] if step.status == "ok" else
-                BADGES["danger"][1] if step.status == "error" else
-                BADGES["pending"][1]))
-            self.measurement_table.setItem(row, 4, item)
+        self._quick_steps = list(steps)
+        self._measurements = {**self._measurements, "checks": list(steps)}
+        self.refresh_diagnosis()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -519,6 +570,9 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def request_network_refresh(self) -> None:
+        if self.backend.get_alert_context()["mode"] == "simulation":
+            self._start_network_task("scenario", lambda progress: self.backend.refresh_network())
+            return
         try:
             self.backend.refresh_network()
             self.on_network_refresh_changed(self.backend.get_refresh_status())
@@ -839,9 +893,20 @@ class MainWindow(QMainWindow):
         self.diagnosis_text.setMaximumHeight(TOKENS["diagnosis_text_max_height"])
         self.diagnosis_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         top.addWidget(self.diagnosis_text, 1)
+        self.quick_timeout = QSpinBox()
+        self.quick_timeout.setRange(100, 2500)
+        self.quick_timeout.setValue(800)
+        self.quick_timeout.setSuffix(" ms")
+        self.quick_timeout.setToolTip("Thời hạn mỗi bước; toàn lượt tối đa 3,5 giây (mặc định khoảng 3,2 giây).")
+        self.quick_timeout.setAccessibleName("Thời hạn mỗi bước kiểm tra")
+        top.addWidget(self.quick_timeout)
+        self.quick_check_button = QPushButton("Kiểm tra nhanh")
+        self.quick_check_button.setMinimumWidth(130)
+        self.quick_check_button.clicked.connect(self.run_quick_check)
+        top.addWidget(self.quick_check_button)
         layout.addLayout(top)
 
-        self.measurement_table = LightTable(3, 5)
+        self.measurement_table = LightTable(5, 5)
         self.measurement_table.setHorizontalHeaderLabels([
             "MỐC", "ĐỊA CHỈ ĐÍCH", "RTT GẦN NHẤT", "MẤT GÓI (30 MẪU LỊCH SỬ)", "TRẠNG THÁI MẪU MỚI",
         ])
@@ -851,7 +916,7 @@ class MainWindow(QMainWindow):
         self.measurement_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.measurement_table.verticalHeader().setDefaultSectionSize(TOKENS["measurement_row_height"])
         self.measurement_table.horizontalHeader().setFixedHeight(TOKENS["measurement_header_height"])
-        self.measurement_table.setFixedHeight(TOKENS["measurement_header_height"] + 3 * TOKENS["measurement_row_height"] + TOKENS["space_2"])
+        self.measurement_table.setFixedHeight(TOKENS["measurement_header_height"] + 5 * TOKENS["measurement_row_height"] + TOKENS["space_2"])
         self.measurement_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         layout.addWidget(self.measurement_table)
 
@@ -988,6 +1053,12 @@ class MainWindow(QMainWindow):
                 self.hide()
                 return
 
+        if self._network_task_running:
+            self._network_task_cancel.set()
+            self._close_after_task = True
+            event.ignore()
+            return
+        self._network_task_request += 1
         self.notifications.close_all()
         self._alert_refresh_timer.stop()
         self.tray_icon.hide()
@@ -1098,7 +1169,7 @@ class MainWindow(QMainWindow):
 
     def show_alert_group(self, group_id, context):
         dialog = QDialog(self)
-        dialog.setWindowTitle("Chi ti\u1ebft nh\u00f3m c\u1ea3nh b\u00e1o")
+        dialog.setWindowTitle("Chi tiết nhóm cảnh báo")
         dialog.resize(760, 520)
 
         layout = QVBoxLayout(dialog)
@@ -1110,9 +1181,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(members_list)
 
         controls = QHBoxLayout()
-        previous = QPushButton("Trang tr\u01b0\u1edbc")
+        previous = QPushButton("Trang trước")
         following = QPushButton("Trang sau")
-        close_button = QPushButton("\u0110\u00f3ng")
+        close_button = QPushButton("Đóng")
 
         controls.addWidget(previous)
         controls.addWidget(following)
@@ -1128,7 +1199,7 @@ class MainWindow(QMainWindow):
 
             try:
                 if context != self.backend.get_alert_context():
-                    raise ValueError("Network context changed.")
+                    raise ValueError("Hồ sơ mạng đã đổi. Hãy đóng và mở lại chi tiết nhóm.")
 
                 members = self.backend.get_alert_group(
                     group_id,
@@ -1140,15 +1211,14 @@ class MainWindow(QMainWindow):
                 visible = members[:page_size]
 
                 heading.setText(
-                    f"Th\u1ebft b\u1ecb: {offset + 1 if visible else 0}"
-                    f" - {offset + len(visible)}"
+                    f"Thiết bị: {offset + 1 if visible else 0}–{offset + len(visible)}"
                 )
 
                 for alert in visible:
                     status = (
-                        "\u0110\u00e3 x\u1eed l\u00fd"
+                        "Đã xử lý"
                         if alert.acknowledged
-                        else "Ch\u01b0a x\u1eed l\u00fd"
+                        else "Chưa xử lý"
                     )
 
                     members_list.addItem(
@@ -1181,10 +1251,18 @@ class MainWindow(QMainWindow):
         close_button.clicked.connect(dialog.accept)
 
         refresh_members()
-        dialog.exec()
+        def on_context_changed(_status):
+            refresh_members()
+        self.backend.connection_changed.connect(on_context_changed)
+        try:
+            dialog.exec()
+        finally:
+            self.backend.connection_changed.disconnect(on_context_changed)
+            dialog.deleteLater()
 
     def refresh_alerts(self) -> None:
         context = self.backend.get_alert_context()
+        self._sync_notification_context(context)
         if context != self._display_alert_context:
             self.alert_list.clear()
             self._alert_offset = 0
@@ -1284,6 +1362,7 @@ class MainWindow(QMainWindow):
                     context=context,
                 )
 
+            self.notifications.dismiss((context["network_id"], group_id or item.data(Qt.UserRole)))
             self.refresh_alerts()
 
         except Exception as exc:
@@ -1305,7 +1384,7 @@ class MainWindow(QMainWindow):
         verdict = latest.verdict if latest else "unknown"
         self.verdict_label.setText(verdict_label(verdict) if latest else "Chưa đủ dữ liệu")
         tone = "success" if verdict == "ok" else (
-            "danger" if verdict in {"home_issue", "isp_issue", "internet_issue"} else "pending"
+            "danger" if verdict in {"home_issue", "isp_issue", "internet_issue", "dns_issue", "dns_slow", "web_issue"} else "offline"
         )
         self.verdict_label.setStyleSheet(badge_stylesheet(tone, compact=True))
         self.diagnosis_text.setText(latest.text if latest else
@@ -1328,6 +1407,26 @@ class MainWindow(QMainWindow):
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
+                self.measurement_table.setItem(row, column, item)
+
+        checks = {step.name: step for step in self._measurements.get("checks", [])}
+        for name, row in (("Router", 0), ("Internet", 2), ("DNS", 3), ("Web/HTTPS", 4)):
+            step = checks.get(name)
+            if step is None and row < 3:
+                continue
+            current_ping = results.get("router" if row == 0 else "external") if row < 3 else None
+            if step and current_ping and current_ping.ts > step.ts:
+                continue
+            values = [name, step.address if step else "—",
+                      fmt_ms(step.elapsed_ms) if step and step.status != "unknown" else "—", "—",
+                      f"{step.detail} · {step.ts:%H:%M:%S}" if step else "Chưa kiểm tra"]
+            color = BADGES["success"][1] if step and step.status == "ok" else (
+                BADGES["danger"][1] if step and step.status == "error" else BADGES["offline"][1])
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setToolTip(value)
+                if column == 4:
+                    item.setForeground(QColor(color))
                 self.measurement_table.setItem(row, column, item)
 
         if PlotWidget is QWidget:
@@ -1377,8 +1476,11 @@ class MainWindow(QMainWindow):
         current = self.backend.get_connection_status()
         if any(current.get(key, False if key == "connected" else "") != value for key, value in status.items()):
             return
+        self._sync_notification_context(self.backend.get_alert_context())
         context = (status.get("generation"), status.get("ip"), status.get("connected"))
         if context != self._scan_context:
+            self._quick_steps = []
+            self._network_task_cancel.set()
             self._scan_context = context
             self._initial_scan_complete = False
         self._measurements = {}
@@ -1435,6 +1537,7 @@ class MainWindow(QMainWindow):
             return
         if self._is_exiting:
             return
+        self._sync_notification_context(context)
         # Keep the visible alert list independent of popup throttling.
         if not alert.group_id or not self._alert_refresh_timer.isActive():
             self.refresh_alerts()
@@ -1442,36 +1545,44 @@ class MainWindow(QMainWindow):
             self._alert_refresh_timer.start(75)
         if context != self.backend.get_alert_context():
             return
-        self.statusBar().showMessage(f"Cảnh báo NetGuard: {alert.message}", 10000)
-        if alert.group_id and alert.level != "danger" and self.notification_values["notifications_enabled"]:
-            remaining = 30 - (self.notifications.policy.clock() - self.notifications.policy.started)
-            if remaining > 0:
-                key = (context["network_id"], alert.group_id)
-                if key not in self.notifications.pending:
-                    timer = QTimer(self.notifications)
-                    timer.setSingleShot(True)
-                    self.notifications.pending[key] = timer
-                    def deliver():
-                        self.notifications.pending.pop(key, None)
-                        timer.deleteLater()
-                        if not self._is_exiting and context == self.backend.get_alert_context():
-                            self.on_alert_raised(alert)
-                    timer.timeout.connect(deliver)
-                    timer.start(max(1, int(remaining * 1000) + 50))
-                return
-        group_id = alert.group_id
+        group_id = alert.group_id if alert.level != "danger" else ""
         key = (context["network_id"], group_id or alert.id)
-        if not self.notifications.policy.accept(
-            key, alert.level == "danger", self.notification_values["notifications_enabled"]
-        ):
-            return
         try:
-            count = self.backend.notification_target(alert.id, group_id, context) if group_id else 0
-            message = f"Có {count} thiết bị mới" if group_id else alert.message
-            self.notifications.show(message, lambda: self.open_notification(alert.id, group_id, context),
-                                    self.notification_values["notification_sound"], alert.level == "danger")
+            # Re-read persisted state before reserving a popup slot, including
+            # after startup/rate delays. Processed or purged alerts stay silent.
+            target = self.backend.notification_target(alert.id, group_id, context, pending_only=True)
+            if not target:
+                self.notifications.dismiss(key)
+                return
+            message = f"Có {target} thiết bị mới" if group_id else target.message
+            self.statusBar().showMessage(f"Cảnh báo NetGuard: {message}", 10000)
+            if key in self.notifications.policy.seen:
+                return
+            enabled = self.notification_values["notifications_enabled"]
+            danger = alert.level == "danger"
+            delay = self.notifications.policy.retry_delay(danger, enabled)
+            if delay > 0:
+                def deliver():
+                    if not self._is_exiting and context == self.backend.get_alert_context():
+                        self.on_alert_raised(alert)
+                self.notifications.defer(key, delay, deliver)
+                return
+            if not self.notifications.policy.accept(key, danger, enabled):
+                return
+            try:
+                self.notifications.show(message, lambda: self.open_notification(alert.id, group_id, context),
+                                        self.notification_values["notification_sound"], danger, key=key)
+            except Exception:
+                self.notifications.policy.release(key)
+                raise
         except Exception as exc:
             self.statusBar().showMessage(str(exc), 10000)
+
+    def _sync_notification_context(self, context):
+        if context != self._notification_context:
+            self.notifications.close_all()
+            self._alert_refresh_timer.stop()
+            self._notification_context = context
 
     def open_notification(self, identifier, group_id, context):
         self._open_from_tray()

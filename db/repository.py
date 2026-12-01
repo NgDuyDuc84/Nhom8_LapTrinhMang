@@ -310,6 +310,8 @@ def add_alert(alert: Alert) -> None:
     """Ghi một cảnh báo vào ``Alerts``."""
     if alert.level not in {"info", "warning", "danger"} or not alert.kind or len(alert.message) > 10000:
         raise ValueError("Cảnh báo không hợp lệ.")
+    if alert.level == "danger":
+        alert.group_id = ""  # Critical alerts must never disappear inside a device summary.
     with transaction() as connection:
         cursor = connection.execute(
             "INSERT INTO Alerts (level, message, device_mac, ts, kind, group_id) VALUES (?, ?, ?, ?, ?, ?)",
@@ -350,18 +352,7 @@ def list_alerts(limit: int = 100, *, offset: int = 0, query: str = "") -> list[A
             "SELECT * FROM Alerts WHERE message LIKE ? ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
             (f"%{query[:500]}%", limit, offset),
         ).fetchall()
-    return [
-        Alert(
-            level=row["level"],
-            message=row["message"],
-            device_mac=row["device_mac"],
-            ts=_from_iso(row["ts"]),
-            kind=row["kind"],
-            id=row["id"], acknowledged=bool(row["acknowledged"]),
-            group_id=row["group_id"],
-        )
-        for row in rows
-    ]
+    return [_alert_from_row(row) for row in rows]
 
 
 def _alert_from_row(row) -> Alert:
@@ -373,7 +364,7 @@ def _alert_from_row(row) -> Alert:
         kind=row["kind"],
         id=row["id"],
         acknowledged=bool(row["acknowledged"]),
-        group_id=row["group_id"],
+        group_id="" if row["level"] == "danger" else row["group_id"],
     )
 
 
@@ -394,7 +385,7 @@ def list_alert_cards(
             WITH keyed AS (
                 SELECT *,
                     CASE
-                        WHEN group_id = ''
+                        WHEN group_id = '' OR level = 'danger'
                         THEN 'alert:' || id
                         ELSE 'group:' || group_id
                     END AS card_key
@@ -451,7 +442,7 @@ def list_alert_group(
         rows = connection.execute(
             """
             SELECT * FROM Alerts
-            WHERE group_id = ?
+            WHERE group_id = ? AND level <> 'danger'
             ORDER BY ts DESC, id DESC
             LIMIT ? OFFSET ?
             """,
@@ -461,11 +452,14 @@ def list_alert_group(
     return [_alert_from_row(row) for row in rows]
 
 
-def notification_target(identifier, group_id=""):
+def notification_target(identifier, group_id="", *, pending_only=False):
     with transaction() as connection:
         if group_id:
-            return connection.execute("SELECT count(*) FROM Alerts WHERE group_id=?", (group_id,)).fetchone()[0]
-        row = connection.execute("SELECT * FROM Alerts WHERE id=?", (identifier,)).fetchone()
+            return connection.execute(
+                "SELECT count(*) FROM Alerts WHERE group_id=? AND level<>'danger'" +
+                (" AND acknowledged=0" if pending_only else ""), (group_id,)).fetchone()[0]
+        row = connection.execute("SELECT * FROM Alerts WHERE id=?" +
+                                 (" AND acknowledged=0" if pending_only else ""), (identifier,)).fetchone()
         return _alert_from_row(row) if row else None
 
 
@@ -475,7 +469,7 @@ def acknowledge_alert_group(group_id: str) -> None:
 
     with transaction() as connection:
         connection.execute(
-            "UPDATE Alerts SET acknowledged=1 WHERE group_id=?",
+            "UPDATE Alerts SET acknowledged=1 WHERE group_id=? AND level<>'danger'",
             (group_id,),
         )
 

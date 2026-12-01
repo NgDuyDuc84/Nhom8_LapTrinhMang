@@ -15,6 +15,33 @@ from models import Diagnosis
 __all__ = ["TargetStats", "is_bad", "diagnose"]
 
 
+def diagnose_checks(steps) -> Diagnosis:
+    """Interpret the same measurements in live and simulated quick checks."""
+    checks = {step.name: step for step in steps}
+    dns, web = checks.get("DNS"), checks.get("Web/HTTPS")
+    if dns and dns.status == "error":
+        slow = "chậm" in dns.detail
+        return Diagnosis("dns_slow" if slow else "dns_issue",
+                         "DNS phản hồi chậm; truy cập bằng tên miền có thể chậm." if slow else
+                         "DNS lỗi hoặc hết thời hạn; chưa phân giải được tên miền kiểm tra.")
+    if web and web.status == "error":
+        internet = checks.get("Internet")
+        if internet and internet.status == "error":
+            return Diagnosis("internet_issue", "Đích Internet và Web/HTTPS cùng không phản hồi; nghi ngờ đường ra Internet.")
+        return Diagnosis("web_issue", "DNS hoạt động nhưng không truy cập được Web qua HTTPS. " + web.detail)
+    if web and web.status == "ok":
+        if all(checks.get(name) and checks[name].status == "ok" for name in ("Router", "Internet", "DNS")):
+            return Diagnosis("ok", "Mạng ổn: router, Internet, DNS và Web/HTTPS đều phản hồi.")
+        return Diagnosis("ok", "DNS và Web/HTTPS truy cập được; một mốc ICMP chưa phản hồi, có thể hạn chế ping.")
+    router = checks.get("Router")
+    if router and router.status == "error":
+        return Diagnosis("home_issue", "Router không phản hồi kiểm tra; cần kiểm tra kết nối LAN/router.")
+    internet = checks.get("Internet")
+    if internet and internet.status == "error":
+        return Diagnosis("internet_issue", "Đích Internet không phản hồi; chưa xác nhận được truy cập Web.")
+    return Diagnosis("unknown", "Chưa đủ kết quả để kết luận DNS và Web. Xem trạng thái từng bước.")
+
+
 @dataclass(frozen=True)
 class TargetStats:
     """Thống kê cửa sổ ping của một mốc mạng."""
