@@ -73,7 +73,12 @@ class TracePanel(QWidget):
 
     def _select_run(self, index):
         if 0 <= index < len(self._history):
-            self.table.set_hops(self._history[index]["hops"])
+            record = self._history[index]
+            self.table.set_hops(record["hops"])
+            self.status.setText(f"Lần đo: {record['ts']:%d/%m/%Y %H:%M:%S}")
+        else:
+            self.table.set_hops([])
+            self.status.setText("Chưa có lần đo traceroute.")
 
 
 class WifiPanel(QWidget):
@@ -108,6 +113,8 @@ class WifiPanel(QWidget):
 
     def set_result(self, result):
         # Backend hiện phát chuỗi định dạng; chỉ tách các cột, không quét hay tính gợi ý lại.
+        self.recommendation.clear()
+        self.recommendation.setToolTip("")
         lines = str(result).splitlines()
         self.status.setText(lines[0] if lines else "Chưa có dữ liệu Wi-Fi.")
         self.status.setToolTip(str(result))

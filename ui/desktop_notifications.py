@@ -18,22 +18,22 @@ class NotificationPolicy:
         self.seen = OrderedDict()
         self.recent = deque()
 
-    def retry_delay(self, danger=False, enabled=True):
+    def retry_delay(self, danger=False, enabled=True, *, skip_startup=False):
         if danger or not enabled:
             return 0.0
         now = self.clock()
         while self.recent and now - self.recent[0][0] >= self.WINDOW_SEC:
             self.recent.popleft()
-        delay = max(0.0, self.STARTUP_QUIET_SEC - (now - self.started))
+        delay = 0.0 if skip_startup else max(0.0, self.STARTUP_QUIET_SEC - (now - self.started))
         if len(self.recent) >= self.MAX_NORMAL_PER_WINDOW:
             delay = max(delay, self.recent[0][0] + self.WINDOW_SEC - now)
         return delay
 
-    def accept(self, key, danger=False, enabled=True):
+    def accept(self, key, danger=False, enabled=True, *, skip_startup=False):
         if key in self.seen:
             return False
         # A deferred event is not delivered yet and must remain eligible later.
-        if enabled and self.retry_delay(danger) > 0:
+        if enabled and self.retry_delay(danger, skip_startup=skip_startup) > 0:
             return False
         self.seen[key] = None
         if len(self.seen) > self.MAX_SEEN:

@@ -60,8 +60,8 @@ def test_saved_successful_ping_does_not_become_live_measurement(real_ui):
     repository.add_ping(PingResult('router', 2.0, 0.0))
     window.refresh_diagnosis()
     assert window.verdict_label.text() != 'ok'
-    assert window.measurement_table.item(0, 2).text() == '—'
-    assert window.measurement_table.item(0, 4).text() == 'Chưa đo trong phiên'
+    assert window.measurement_cards['router'].rtt_label.text() == '—'
+    assert window.measurement_cards['router'].status_label.text() == 'Chưa đo trong phiên'
 
 
 def test_real_scan_updates_ui_and_marks_cached_devices_unverified(real_ui):
@@ -109,10 +109,10 @@ def test_real_ping_cycle_and_socket_error_reach_ui(real_ui):
         on_cycle=backend._emit_measurements, on_interface=backend._emit_connection,
     )
     backend._ping_monitor._cycle()
-    assert window.measurement_table.item(0, 1).text() == iface.gateway
-    assert window.measurement_table.item(0, 2).text() == '4.2 ms'
-    assert window.measurement_table.item(2, 2).text() == '—'
-    assert 'lỗi đo' in window.measurement_table.item(2, 4).text()
+    assert window.measurement_cards['router'].address_label.text() == iface.gateway
+    assert window.measurement_cards['router'].rtt_label.text() == '4.2 ms'
+    assert window.measurement_cards['external'].rtt_label.text() == '—'
+    assert 'lỗi đo' in window.measurement_cards['external'].detail_label.text()
     assert iface.ip in window.connection_label.text()
 
 

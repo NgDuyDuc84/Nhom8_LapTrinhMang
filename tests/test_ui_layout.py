@@ -158,24 +158,24 @@ def test_details_refresh_preserves_identity_selection_scroll_and_updates_values(
     ui.device_table.verticalScrollBar().setValue(40)
     position = ui.device_table.verticalScrollBar().value()
     device = ui._device_cache[mac]
-    repository.upsert_device(replace(device, ip="192.168.1.200"))
+    repository.upsert_device(replace(device, ip="192.168.1.10"))
     ui.refresh_devices()
     app.processEvents()
     assert ui._expanded_device_mac == mac
     assert ui._device_detail_widget is details
     assert ui.device_table.currentItem() is item
     assert ui.device_table.verticalScrollBar().value() == position
-    assert dict(details._fields)["Địa chỉ IP"] == "192.168.1.200"
+    assert dict(details._fields)["Địa chỉ IP"] == "192.168.1.10"
     assert ui._row_to_device(ui._detail_row()) is None
-    assert len(ui._device_rows) == 8
+    assert len(ui._device_rows) == 6
     assert "/ 8 thiết bị" in ui.device_page_label.text()
     assert ui._stat_values["total"].text() == "8"
     trust = Mock(wraps=backend.set_trusted)
     backend.set_trusted = trust
     ui.device_table.selectAll()
     ui.toggle_selected_trust()
-    assert trust.call_count == 8
-    assert len({call.args[0] for call in trust.call_args_list}) == 8
+    assert trust.call_count == 6
+    assert len({call.args[0] for call in trust.call_args_list}) == 6
 
 
 def test_details_omit_unavailable_fields_and_values_have_contrast():
@@ -303,7 +303,7 @@ def test_opening_scrolls_parent_into_view_and_long_notes_scroll_independently(la
     ui.resize(1000, 640)
     ui.show()
     app.processEvents()
-    device = list(ui._device_cache.values())[-1]
+    device = ui._device_cache[list(ui._device_rows)[-1]]
     backend.list_devices = Mock(return_value=[replace(d, note="Ghi chú dài\n" * 100)
                                                if d.mac == device.mac else d for d in ui._device_cache.values()])
     ui.refresh_devices()

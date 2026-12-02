@@ -57,9 +57,17 @@ def test_large_subnet_has_bounded_page_and_probes_gateway_every_page(monkeypatch
     monkeypatch.setattr(scanner, "resolve_ipv4", resolve)
     large = replace(iface, ip="10.0.1.9", gateway="10.0.0.1", netmask="255.255.192.0")
     result = scanner.scan_subnet(large, rounds=1, start_offset=1024)
-    assert result.total_hosts == 16382 and result.next_offset == 1152
-    assert len(result.targets) == 129 and large.gateway in result.targets
+    assert result.total_hosts == 16382 and result.next_offset == 1056
+    assert len(result.targets) == 33 and large.gateway in result.targets
     assert {c.args[0] for c in resolve.call_args_list} == result.targets
+
+
+def test_targeted_scan_probes_only_requested_local_ips(resolver, iface):
+    result = scanner.scan_subnet(iface, rounds=1, targets=[
+        "192.168.1.20", "192.168.1.20", "192.168.2.20"])
+    assert result.targets == {"192.168.1.20"}
+    assert [c.args[0] for c in resolver.call_args_list] == ["192.168.1.20"]
+    assert not result.discovery and result.progress == {}
 
 
 def test_cancel_stops_scheduling_and_joins_active_workers(monkeypatch, iface):
@@ -83,6 +91,28 @@ def test_cancel_before_scan_performs_no_io(resolver, iface):
     with pytest.raises(RuntimeError, match="hủy"):
         scanner.scan_subnet(iface, stop_event=stop)
     resolver.assert_not_called()
+
+
+def test_stopping_inflight_scan_does_not_raise_network_error(iface, caplog):
+    started = threading.Event()
+    statuses, refreshes = [], []
+    def cancelled_scan(chosen):
+        started.set()
+        assert loop._stop_event.wait(3)
+        raise RuntimeError("Đã hủy quét mạng.")
+    loop = ScanLoop(interface_resolver=lambda: iface, scanner=cancelled_scan,
+                    on_status=statuses.append, on_refresh=lambda *args: refreshes.append(args))
+    loop._refresh_requested = True
+    loop.start()
+    try:
+        assert started.wait(2)
+    finally:
+        loop.stop(timeout=3)
+    assert not loop.is_running()
+    assert loop.last_error is None
+    assert not any(status.get("error") for status in statuses)
+    assert not refreshes
+    assert "Lượt quét thất bại" not in caplog.text
 
 
 def test_failed_native_scan_preserves_presence_and_next_scan_recovers(resolver, iface):

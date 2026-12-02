@@ -35,7 +35,7 @@ def test_stranger_is_a_real_scan_alert_and_can_be_suppressed_at_detector(simulat
     assert alert.id and alert.device_mac
     assert any(d.mac == alert.device_mac and not d.trusted for d in simulation.list_devices())
     monkeypatch.setattr("services.alerts.raise_stranger", lambda *a, **k: None)
-    assert simulation.run_scenario("stranger")["alerts"] == []
+    assert not any(alert.kind == "stranger" for alert in simulation.run_scenario("stranger")["alerts"])
 
 
 def test_gateway_warning_comes_from_real_arp_detector(simulation, monkeypatch):

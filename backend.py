@@ -13,7 +13,7 @@ import logging
 from copy import deepcopy
 from functools import wraps
 from core.network_context import network_id, network_scope, current_network
-from config import SETTINGS
+from config import SETTINGS, SIMULATION_DEFAULT_DEVICE_COUNT
 from models import local_time
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta
@@ -133,7 +133,7 @@ class BackendBase(QObject):
         """Chạy traceroute trong nền, kết quả trả qua signal ``traceroute_done``."""
         raise NotImplementedError
 
-    def enter_simulation(self, device_count: int = 50) -> None:
+    def enter_simulation(self, device_count: int = SIMULATION_DEFAULT_DEVICE_COUNT) -> None:
         raise NotImplementedError
 
     def exit_simulation(self) -> None:
@@ -144,6 +144,9 @@ class BackendBase(QObject):
 
     def run_quick_check(self, timeout_ms: int = 800, *, on_step=None, cancel=None) -> list:
         raise NotImplementedError
+
+    def get_simulation_summary(self):
+        return None
 
     def export_report(self, start: datetime, end: datetime, path: str) -> None:
         """Xuất báo cáo PDF cho khoảng thời gian ``start``–``end``, gọi ``extras.pdf_report.build_report``."""
@@ -661,7 +664,7 @@ class Backend(BackendBase):
             return self._simulation.list_devices()
         return repository.list_devices()
 
-    def enter_simulation(self, device_count: int = 50) -> None:
+    def enter_simulation(self, device_count: int = SIMULATION_DEFAULT_DEVICE_COUNT) -> None:
         from core.simulation import SimulationSession
         if self._simulation is not None:
             self._simulation.reset(device_count)
@@ -726,6 +729,23 @@ class Backend(BackendBase):
         self.measurement_changed.emit(self.get_latest_measurements())
         self.devices_refreshed.emit()
         return result
+
+    def get_simulation_summary(self):
+        return self._simulation.get_summary() if self._simulation is not None else None
+
+    def set_simulation_paused(self, paused):
+        if self._simulation is not None:
+            self._simulation.set_paused(paused)
+
+    def tick_simulation(self):
+        simulation = self._simulation
+        if simulation is None:
+            return
+        diagnosis = simulation.tick()
+        if diagnosis is not None:
+            self.diagnosis_changed.emit(diagnosis)
+            self.measurement_changed.emit(simulation.get_latest_measurements())
+            self.devices_refreshed.emit()
 
     def run_quick_check(self, timeout_ms: int = 800, *, on_step=None, cancel=None) -> list:
         from core.network_checks import run_quick_check
@@ -988,12 +1008,16 @@ class Backend(BackendBase):
         if self._utility_thread and self._utility_thread.is_alive():
             raise RuntimeError("Đang chạy công cụ Wi-Fi.")
         def worker():
-            from extras.wifi_channels import scan_wifi_status, recommend_channel
-            result = scan_wifi_status()
-            channel = recommend_channel(result["networks"])
-            lines = [f"{n['ssid']} - {n['band']} - kênh {n['channel']} - {n['rssi']} dBm (ước lượng)" for n in result["networks"]]
-            text = result["message"] + "\n" + "\n".join(lines)
-            text += f"\nGợi ý 2.4 GHz: {channel if channel else 'chưa đủ dữ liệu'}. Ước lượng từ tín hiệu AP, chưa đo channel width, tải, nhiễu ngoài Wi-Fi hoặc AP của chính bạn."
+            try:
+                from extras.wifi_channels import scan_wifi_status, recommend_channel
+                result = scan_wifi_status()
+                channel = recommend_channel(result["networks"])
+                lines = [f"{n['ssid']} - {n['band']} - kênh {n['channel']} - {n['rssi']} dBm (ước lượng)" for n in result["networks"]]
+                text = result["message"] + "\n" + "\n".join(lines)
+                text += f"\nGợi ý 2.4 GHz: {channel if channel else 'chưa đủ dữ liệu'}. Ước lượng từ tín hiệu AP, chưa đo channel width, tải, nhiễu ngoài Wi-Fi hoặc AP của chính bạn."
+            except Exception as exc:
+                logging.getLogger(__name__).exception("Quét Wi-Fi thất bại")
+                text = f"Không quét được Wi-Fi: {exc}"
             self.utility_finished.emit(text)
         self._utility_thread = threading.Thread(target=worker, name="netguard-wifi", daemon=True)
         self._utility_thread.start()
@@ -1045,6 +1069,8 @@ class Backend(BackendBase):
             raise ValueError("Khoảng báo cáo phải hợp lệ và tối đa 31 ngày.")
         ping_stats, loss_events, coverage = {}, [], []
         with read_snapshot() as connection:
+            from core.simulation_summary import read_simulation_summary
+            simulation_summary = read_simulation_summary(start, end, connection=connection)
             for target in ("router", "isp", "external"):
                 args = (target, repository._to_iso(start), repository._to_iso(end))
                 where = "target=? AND ts>=? AND ts<=?"
@@ -1066,7 +1092,8 @@ class Backend(BackendBase):
         data = {"interface": sessions[0]["interface"] if len(sessions) == 1 else {},
                 "sessions": sessions, "coverage_notes": coverage, "start": start, "end": end,
                 "ping_stats": ping_stats, "loss_events": loss_events,
-                "diagnoses": diagnoses[:500], "traceroute": routes}
+                "diagnoses": diagnoses[:500], "traceroute": routes,
+                "simulation": simulation_summary}
         output = Path(path).resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(prefix=".netguard-", suffix=".pdf", dir=output.parent)

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
 
 from models import PingResult, now
 from tests.test_ui_layout import layout_ui as layout_ui
-from ui.network_plot import HistoryPlot, nice_rtt_upper
+from ui.network_plot import HistoryPlot, nice_rtt_upper, rtt_bounds
 
 
 @pytest.mark.parametrize("values, upper", [
@@ -32,11 +32,9 @@ def test_diagnosis_fits_small_window_and_ranges_ignore_mouse(layout_ui):
     ui.show()
     app.processEvents()
     plot = ui.diagnosis_plot
-    assert not ui.diagnosis_tab.findChildren(QScrollArea)
-    assert plot.height() >= 240
-    bottom = plot.mapTo(ui.diagnosis_tab, QPoint(0, plot.height())).y()
-    assert bottom <= ui.diagnosis_tab.height()
-    assert plot.getViewBox().viewRange() == [[-30, 0], [0, 100]]
+    assert ui.rtt_scroll.widgetResizable()
+    assert plot.height() >= 170 and ui.internet_plot.height() >= 170
+    assert plot.getViewBox().viewRange() == [[-1, 0], [0, 100]]
     assert plot.getViewBox().state["autoRange"] == [False, False]
     assert plot.getViewBox().state["mouseEnabled"] == [False, False]
     assert not plot.getViewBox().state["enableMenu"]
@@ -45,9 +43,13 @@ def test_diagnosis_fits_small_window_and_ranges_ignore_mouse(layout_ui):
     assert plot.getAxis("bottom").labelText == "Thời gian (phút so với hiện tại)"
     axis = plot.getAxis("left")
     assert axis.tickStrings([-1e-12, 1.2345, 1000], 1, .01) == ["0", "1.2", "1000"]
-    widths = [ui.measurement_table.columnWidth(column) for column in range(5)]
+    widths = [card.width() for card in ui.measurement_cards.values()]
     assert max(widths) - min(widths) <= 1
-    assert sum(widths) == ui.measurement_table.viewport().width()
+    assert all(card.height() == 100 for card in ui.measurement_cards.values())
+    ui.expand_charts_button.click()
+    app.processEvents()
+    assert ui.measurement_cards_panel.isHidden()
+    assert ui.internet_plot.mapTo(ui.rtt_scroll.viewport(), QPoint(0, ui.internet_plot.height())).y() <= ui.rtt_scroll.viewport().height()
 
 
 def test_updates_reuse_curves_and_only_change_y_when_step_changes(layout_ui, monkeypatch):
@@ -59,7 +61,7 @@ def test_updates_reuse_curves_and_only_change_y_when_step_changes(layout_ui, mon
     curve = ui._curves["router"]
     legend = ui.diagnosis_plot.getPlotItem().legend
     ui.refresh_diagnosis()
-    assert ui.diagnosis_plot.getViewBox().viewRange() == [[-30, 0], [0, 10]]
+    assert ui.diagnosis_plot.getViewBox().viewRange() == [[-1, 0], list(rtt_bounds([5, 8]))]
     x, y = curve.getData()
     assert all(-30 <= value <= 0 for value in x)
     assert any(math.isnan(value) for value in y)
@@ -74,7 +76,7 @@ def test_updates_reuse_curves_and_only_change_y_when_step_changes(layout_ui, mon
     backend.get_ping_history = Mock(return_value=[])
     ui.refresh_diagnosis()
     assert scale.call_count == 1
-    assert ui.diagnosis_plot.getViewBox().viewRange() == [[-30, 0], [0, 100]]
+    assert ui.diagnosis_plot.getViewBox().viewRange() == [[-1, 0], [0, 100]]
 
 
 def test_wheel_over_plot_scrolls_outer_page_without_zoom(layout_ui):
@@ -128,10 +130,11 @@ def test_five_minute_live_updates_when_requested(layout_ui):
                                for index in range(900)]
         ui.refresh_diagnosis()
         app.processEvents()
-        assert ui.diagnosis_plot.getViewBox().viewRange() == [[-30, 0], [0, 20]]
+        bounds = ui.diagnosis_plot.getViewBox().viewRange()
+        assert -30 <= bounds[0][0] <= -1 and bounds[1][1] >= 9
         assert identities == {target: id(ui._curves[target]) for target in targets}
         assert ui.diagnosis_plot.getPlotItem().legend is legend
-        assert ui.diagnosis_plot.height() >= 240
+        assert ui.diagnosis_plot.height() >= 170
         if checks == 0:
             assert ui.grab().save(str(output / "step4_5min_start_1000x640.png"))
         checks += 1

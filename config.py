@@ -15,10 +15,13 @@ except (ValueError, TypeError, OSError) as exc:
     SETTINGS_ERROR = f"Cấu hình không hợp lệ, đang dùng mặc định: {exc}"
 
 # --- Quét ARP ---
+SIMULATION_DEFAULT_DEVICE_COUNT = 25
 SCAN_INTERVAL_SEC = SETTINGS["scan_interval"]
 ARP_TIMEOUT_SEC = 2           # thời gian chờ phản hồi ARP mỗi vòng
 ARP_ROUNDS = 2                # số vòng gửi ARP mỗi lần quét (gộp kết quả, giảm sót)
 OFFLINE_AFTER_MISSES = 3      # vắng mặt bao nhiêu lần quét liên tiếp thì coi là offline
+PRESENCE_INTERVAL_SEC = 10   # chu kỳ kiểm tra thiết bị đã biết (tính từ đầu lượt)
+PRESENCE_HOSTS_PER_PASS = 32 # giới hạn I/O; mạng đông thiết bị được kiểm tra luân phiên
 
 # --- Ping / chẩn đoán ---
 PING_INTERVAL_SEC = SETTINGS["ping_interval"]

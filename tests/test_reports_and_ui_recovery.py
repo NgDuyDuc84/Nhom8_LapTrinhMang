@@ -243,12 +243,12 @@ def test_large_device_list_is_paginated_and_edits_target_visible_mac(window):
                                  str(IPv4Address(int(IPv4Address("10.0.0.1"))+i)), stamp, stamp)
                                 for i in range(count)))
     ui.refresh_devices()
-    assert ui.device_table.rowCount() == 250
+    assert ui.device_table.rowCount() == 6
     assert ui._stat_values["total"].text() == "16382"
     assert ui.device_next.isEnabled() and not ui.device_previous.isEnabled()
     first_mac = ui.device_table.item(0, Col.NAME).data(Qt.UserRole)
-    ui.change_device_page(65)
-    assert ui.device_table.rowCount() == 132
+    ui.change_device_page((count - 1) // ui._device_page_size)
+    assert ui.device_table.rowCount() == 2
     assert not ui.device_next.isEnabled() and ui.device_previous.isEnabled()
     last_page_mac = ui.device_table.item(0, Col.NAME).data(Qt.UserRole)
     assert last_page_mac != first_mac
@@ -289,3 +289,46 @@ def test_report_buttons_recover_without_removed_header_action(window, monkeypatc
     assert not ui.cancel_export_btn.isEnabled()
     assert output in ui.report_text.toPlainText()
     failure.assert_not_called()
+
+
+def test_switching_to_network_without_routes_clears_old_traceroute(window):
+    from models import Hop
+    backend, ui, _ = window
+    ui.on_traceroute_finished([Hop(1, "192.168.1.1", 4.0)])
+    assert ui.trace_panel.table.rowCount() == 1
+    backend._emit_connection(None)
+    assert ui.trace_panel.runs.count() == 0
+    assert ui.trace_panel.table.rowCount() == 0
+    assert "Chưa có" in ui.trace_panel.status.text()
+
+
+def test_wifi_failure_clears_previous_channel_recommendation(window):
+    _, ui, _ = window
+    ui.on_wifi_finished("Đã quét AP\nHome - 2.4GHz - kênh 6 - -65 dBm (ước lượng)\n"
+                        "Gợi ý 2.4 GHz: 11. Ước lượng từ tín hiệu AP.")
+    assert ui.wifi_panel.table.rowCount() == 1
+    assert ui.wifi_panel.recommendation.text()
+    ui.on_wifi_finished("Không quét được Wi-Fi: WLAN đã tắt")
+    assert ui.wifi_panel.table.rowCount() == 0
+    assert not ui.wifi_panel.recommendation.text()
+    assert not ui.wifi_panel.recommendation.toolTip()
+
+
+def test_unexpected_wifi_worker_error_restores_button_and_allows_retry(window, monkeypatch):
+    import threading
+    backend, ui, app = window
+    failures = []
+    monkeypatch.setattr(threading, "excepthook", failures.append)
+    scan = Mock(side_effect=[ValueError("Invalid WLAN data"), {"networks": [], "message": "No AP"}])
+    monkeypatch.setattr("extras.wifi_channels.scan_wifi_status", scan)
+    ui.show_wifi()
+    backend._utility_thread.join(3)
+    app.processEvents()
+    assert ui.wifi_panel.run_button.isEnabled()
+    assert "Invalid WLAN data" in ui.wifi_panel.status.text()
+    assert not failures
+    ui.show_wifi()
+    backend._utility_thread.join(3)
+    app.processEvents()
+    assert ui.wifi_panel.run_button.isEnabled()
+    assert ui.wifi_panel.status.text() == "No AP"

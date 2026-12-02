@@ -197,6 +197,7 @@ def build_report(data: dict, path: str, stop_event=None) -> None:
         textColor=colors.HexColor("#174A75"),
         spaceBefore=14,
         spaceAfter=8,
+        keepWithNext=True,
     )
 
     normal_style = ParagraphStyle(
@@ -220,17 +221,32 @@ def build_report(data: dict, path: str, stop_event=None) -> None:
     # -----------------------------------------------------
 
     story.append(Paragraph(
-        "BÁO CÁO CHẨN ĐOÁN MẠNG NETGUARD",
+        "BÁO CÁO PHIÊN MÔ PHỎNG NETGUARD" if data.get("simulation") else "BÁO CÁO CHẨN ĐOÁN MẠNG NETGUARD",
         title_style,
     ))
 
     story.append(paragraph(
-        "Báo cáo tổng hợp tình trạng kết nối mạng, "
+        "Dữ liệu của phiên mô phỏng NetGuard, gồm các kịch bản, sự kiện phát hiện và kết quả phục hồi."
+        if data.get("simulation") else "Báo cáo tổng hợp tình trạng kết nối mạng, "
         "phục vụ theo dõi và cung cấp bằng chứng "
         "khi liên hệ nhà cung cấp Internet."
     ))
 
     story.append(Spacer(1, 10))
+
+    simulation = data.get("simulation")
+    if simulation:
+        story.append(Paragraph("TỔNG KẾT PHIÊN MÔ PHỎNG", heading_style))
+        story.append(paragraph(f"Trong khoảng báo cáo: {simulation['scenario_count']} kịch bản, "
+                               f"{simulation['recoveries']} lần phục hồi, {simulation['alert_count']} cảnh báo, "
+                               f"{simulation['sample_count']} mẫu ping. Mẫu ping gồm ba mốc đo; dữ liệu là mô phỏng."))
+        rows = [[paragraph(text) for text in ("Thời điểm", "Sự kiện", "Kết quả quan sát", "Cảnh báo mới")]]
+        for event in simulation["events"]:
+            observed = event["diagnosis"] + ("\n" + event["detail"] if event["detail"] else "")
+            rows.append([paragraph(format_time(datetime.fromisoformat(event["ts"]))),
+                         paragraph(event["label"]), paragraph(observed), str(event["alert_count"])])
+        if len(rows) > 1:
+            story.append(create_table(rows, [90, 145, 230, 55]))
 
     # -----------------------------------------------------
     # 1. THÔNG TIN GIÁM SÁT

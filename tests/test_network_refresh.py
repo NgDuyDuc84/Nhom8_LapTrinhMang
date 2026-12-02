@@ -166,7 +166,7 @@ def test_refresh_reselects_active_card_and_measurement_addresses(running_network
 
     assert backend.get_connection_status()["name"] == "Ethernet"
     assert state["scan_calls"][-1] == other
-    assert window.measurement_table.item(0, 1).text() == other.gateway
+    assert window.measurement_cards['router'].address_label.text() == other.gateway
     assert backend.get_device_status(repository.get_device(new_mac)) == "Online"
     assert backend.get_device_status(repository.get_device(old_mac)).startswith("Chưa xác minh")
 
@@ -321,7 +321,7 @@ def test_refresh_without_gateway_shows_why_measurement_cannot_run(running_networ
     wait_for_refresh(backend, window, app)
 
     assert "Không có gateway" in window.refresh_status_label.text()
-    assert "không có gateway" in window.measurement_table.item(0, 4).text()
+    assert "không có gateway" in window.measurement_cards['router'].detail_label.text()
     assert window.refresh_action.isEnabled()
 
 

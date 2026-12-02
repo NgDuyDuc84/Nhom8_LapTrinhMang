@@ -16,6 +16,7 @@ data/settings.json
 output/
 node_modules/
 tmp/
+screenshots/
 .coverage
 htmlcov/
 .ruff_cache/

@@ -116,6 +116,7 @@ def scan_subnet(
     rounds: int = ARP_ROUNDS,
     stop_event: threading.Event | None = None,
     start_offset: int = 0,
+    *, targets=None,
 ) -> ScanResult:
     """Quét phần kế tiếp của subnet bằng ARP, tối đa SCAN_HOSTS_PER_PASS địa chỉ.
 
@@ -133,9 +134,10 @@ def scan_subnet(
     all_hosts = get_subnet_hosts(iface)
     offset = start_offset % len(all_hosts)
     end_offset = min(offset + SCAN_HOSTS_PER_PASS, len(all_hosts))
-    hosts = list(all_hosts[offset:end_offset])
+    hosts = (list(all_hosts[offset:end_offset]) if targets is None
+             else list(dict.fromkeys(ip for ip in targets if ip in all_hosts)))
     # Router được kiểm tra mỗi phần, kể cả khi nằm ở phần khác của subnet.
-    if iface.gateway and iface.gateway in all_hosts and iface.gateway not in hosts:
+    if targets is None and iface.gateway and iface.gateway in all_hosts and iface.gateway not in hosts:
         hosts.append(iface.gateway)
     host_set = set(hosts)
     scapy_iface = _scapy_iface(iface)
@@ -223,5 +225,6 @@ def scan_subnet(
     entries.sort(key=lambda entry: (ipaddress.IPv4Address(entry.ip), entry.mac))
     return ScanResult(entries, targets=host_set, total_hosts=len(all_hosts),
                       offset=offset, end_offset=end_offset,
-                      network=getattr(all_hosts, "network", f"{iface.ip}/{iface.netmask}"))
+                      network=getattr(all_hosts, "network", f"{iface.ip}/{iface.netmask}"),
+                      discovery=targets is None)
 

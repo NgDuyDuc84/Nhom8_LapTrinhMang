@@ -1,5 +1,15 @@
+# 1. Thư viện chạy ứng dụng NetGuard
 scapy==2.8.0
 icmplib==3.0.4
 PySide6==6.12.0
 pyqtgraph==0.14.0
 reportlab==5.1.0
+
+# 2. Công cụ kiểm thử và kiểm tra mã nguồn
+pytest==9.2.0
+pytest-cov==7.1.0
+coverage==7.17.2
+ruff==0.17.4
+
+# 3. Công cụ đóng gói EXE trên Windows
+pyinstaller==6.22.3

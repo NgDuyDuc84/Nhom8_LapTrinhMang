@@ -9,7 +9,7 @@ import sys
 ROOT = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
         else Path(__file__).resolve().parent.parent)
 PATH = ROOT / "data" / "settings.json"
-DEFAULTS = {"scan_interval": 30, "ping_interval": 2, "ping_timeout": 1,
+DEFAULTS = {"scan_interval": 10, "ping_interval": 2, "ping_timeout": 1,
             "external_target": "1.1.1.1", "retention_days": 30,
             "scan_cidr": "", "interface_name": "", "network_label": "",
             "loss_bad_pct": 5, "router_rtt_ms": 50, "external_rtt_ms": 250,

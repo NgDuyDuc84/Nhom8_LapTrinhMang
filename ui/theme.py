@@ -1,6 +1,7 @@
 """Bảng màu sáng và thành phần vẽ dùng chung cho NetGuard."""
 
 from string import Template
+from pathlib import Path
 import math
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
@@ -45,7 +46,17 @@ TOKENS = {
     "logo_gap": 32, "device_row_height": 56, "device_header_height": 44,
     "alert_content_inset": 64, "alert_row_extra_height": 52, "alert_min_height": 80, "report_date_width": 220,
     "report_summary_height": 140, "report_route_height": 130,
+    "report_text": "#1F2937", "report_secondary": "#5B6472",
+    "report_border": "#E5E9F0", "report_header": "#F8FAFC", "report_divider": "#EEF1F5",
+    "report_pending_background": "#FEF3C7", "report_pending_text": "#92400E",
+    "report_header_height": 48, "report_row_height": 40, "report_radius": 12,
+    "report_min_width": 720,
     "tool_row_height": 32,
+    "simulation_bar_height": 54, "simulation_count_width": 64,
+    "simulation_group_width": 174, "simulation_scenario_width": 204, "simulation_control_height": 34,
+    "simulation_button_inner_height": 32, "simulation_paused": "#EAB308",
+    "simulation_arrow_up": (Path(__file__).resolve().parent.parent / "assets/icons/chevron-up.svg").as_posix(),
+    "simulation_arrow_down": (Path(__file__).resolve().parent.parent / "assets/icons/chevron-down.svg").as_posix(),
     "plot_min_height": 240, "plot_grid_alpha": .15, "chart_tab_height": 28,
     "measurement_row_height": 24, "measurement_header_height": 28,
     "diagnosis_text_max_height": 48,
@@ -58,12 +69,12 @@ TOKENS = {
     "detail_row_height": 48, "detail_row_padding": 8, "detail_action_width": 112, "detail_action_inner_width": 90,
     "detail_caption_width": 235, "note_dot_size": 6,
     "cell_padding": 16, "stat_height": 72, "stat_content_height": 54, "overview_max_height": 148,
-    "overview_min_height": 88, "overview_height_base": 640,
+    "overview_min_height": 96, "overview_height_base": 640,
     "device_table_min_height": 160, "manufacturer_width": 140, "note_width": 100, "trust_width": 72, "expander_width": 40,
     "radius_card": 10, "radius_banner": 8, "radius_control": 7, "radius_small": 4,
     **{f"space_{n}": n for n in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 16, 18, 20, 24, 32)},
 }
-CHART_COLORS = {"router": ACCENT, "isp": BADGES["warning"][1], "external": BADGES["success"][1]}
+CHART_COLORS = {"router": "#1d5fd6", "isp": "#b84f06", "external": "#15753f"}
 
 ATTENTION_ROLE = int(Qt.UserRole) + 10
 NOTE_ROLE = int(Qt.UserRole) + 11
@@ -86,6 +97,45 @@ QToolButton#settingsButton:pressed { background: ${selection}; }
 QFrame#alertRow QLabel#subtitle { color: ${value}; }
 QPushButton#restoreMenuAction { color: ${danger_text}; border: none; text-align: left; }
 QFrame#setupNotice { background: ${warning_background}; border: 1px solid ${warning_border}; border-radius: ${radius_banner}px; }
+QFrame#simulationBanner { background: ${surface}; border: 1px solid ${border}; border-radius: ${radius_banner}px; }
+QFrame#simulationBanner QWidget { font-size: ${font_caption}px; }
+QLabel#simulationTitle { background: transparent; color: ${text}; border: none; padding: 0; font-weight: 600; }
+QLabel#simulationStatus { color: ${secondary}; }
+QLabel#simulationState { border: none; border-radius: 4px; }
+QLabel#simulationState[state="running"] { background: ${success_text}; }
+QLabel#simulationState[state="paused"] { background: ${simulation_paused}; }
+QFrame#simulationBanner QPushButton { min-height: ${simulation_button_inner_height}px;
+    max-height: ${simulation_button_inner_height}px; padding: 0 ${space_12}px; }
+QFrame#simulationBanner QSpinBox { padding: 0 20px 0 ${space_8}px; }
+QFrame#simulationBanner QComboBox { padding: 0 26px 0 ${space_8}px; }
+QFrame#simulationBanner QSpinBox::up-button, QAbstractSpinBox[chevronArrows="true"]::up-button {
+    subcontrol-origin: border; subcontrol-position: top right;
+    width: 18px; height: 16px; background: transparent; border: none; margin: 1px 1px 0 0; }
+QFrame#simulationBanner QSpinBox::down-button, QAbstractSpinBox[chevronArrows="true"]::down-button {
+    subcontrol-origin: border; subcontrol-position: bottom right;
+    width: 18px; height: 16px; background: transparent; border: none; margin: 0 1px 1px 0; }
+QFrame#simulationBanner QSpinBox::up-button:hover, QFrame#simulationBanner QSpinBox::down-button:hover,
+QAbstractSpinBox[chevronArrows="true"]::up-button:hover,
+QAbstractSpinBox[chevronArrows="true"]::down-button:hover { background: ${hover}; }
+QFrame#simulationBanner QSpinBox::up-arrow, QAbstractSpinBox[chevronArrows="true"]::up-arrow {
+    image: url('${simulation_arrow_up}'); width: 8px; height: 6px; }
+QFrame#simulationBanner QSpinBox::down-arrow, QAbstractSpinBox[chevronArrows="true"]::down-arrow {
+    image: url('${simulation_arrow_down}'); width: 8px; height: 6px; }
+QFrame#simulationBanner QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: right;
+    width: 24px; background: transparent; border: none; }
+QFrame#simulationBanner QComboBox::down-arrow { image: url('${simulation_arrow_down}'); width: 10px; height: 6px; }
+QToolButton#simulationMore { background: ${surface}; color: ${secondary}; border: 1px solid ${control_border};
+    border-radius: ${radius_control}px; padding: 0; font-size: 18px; }
+QToolButton#simulationMore::menu-indicator { image: none; }
+QToolButton#simulationMore:hover { background: ${hover}; border-color: ${hover_border}; }
+QToolButton#simulationMore:focus { border-color: ${accent}; }
+QFrame#simulationBanner QPushButton#simulationExit { color: ${danger_text}; background: transparent;
+    border: none; min-height: ${simulation_control_height}px; max-height: ${simulation_control_height}px;
+    padding: 0 ${space_4}px; font-weight: 400; }
+QFrame#simulationBanner QPushButton#simulationExit:hover { background: ${danger_background}; }
+QFrame#simulationBanner QPushButton#simulationExit:focus { text-decoration: underline; }
+QSpinBox:focus { border-color: ${accent}; }
+QLabel#connectionStatus[tone="offline"] { color: ${secondary}; }
 QLabel#scanProgress { color: ${warning_text}; background: ${warning_background}; border-radius: ${radius_small}px; font-size: ${font_caption}px; padding: 0 ${space_6}px; }
 QLabel[connectionHint="true"] { color: ${secondary}; font-size: ${font_caption}px; }
 QPushButton#enableAlertsLink { background: transparent; border: none; color: ${accent}; font-size: ${font_caption}px; padding: 0; min-height: 0; }
@@ -358,6 +408,23 @@ class HeaderTabs(QTabWidget):
         self.tabBar().setUsesScrollButtons(False)
         self.tabBar().setElideMode(Qt.ElideNone)
         self.tabBar().setFixedHeight(TOKENS["header_height"])
+        self._header_height = TOKENS["header_height"]
+
+    def set_report_header(self, active, family):
+        self._header_height = TOKENS["report_header_height"] if active else TOKENS["header_height"]
+        self.tabBar().setStyleSheet(f"""
+            QTabBar::tab {{ min-height: 46px; padding: 0 20px; background: transparent;
+                font-family: '{family}'; color: {TOKENS['report_secondary']}; border-bottom: 2px solid transparent; }}
+            QTabBar::tab:selected {{ color: {ACCENT}; background: transparent; border-bottom: 2px solid {ACCENT}; }}
+            QTabBar::tab:hover {{ background: transparent; }}
+        """ if active else "")
+        self.tabBar().setFixedHeight(self._header_height)
+        for position in (Qt.TopLeftCorner, Qt.TopRightCorner):
+            corner = self.cornerWidget(position)
+            if corner is not None:
+                corner.setFixedHeight(self._header_height)
+        self.updateGeometry()
+        self.update()
 
     def paintEvent(self, event):
         # Fusion đặt corner theo sizeHint nội bộ; ghim logo vào đúng dải header.
@@ -366,9 +433,9 @@ class HeaderTabs(QTabWidget):
             if corner is not None and corner.y() != 0:
                 corner.move(corner.x(), 0)
         painter = QPainter(self)
-        painter.fillRect(0, 0, self.width(), TOKENS["header_height"], QColor(TOKENS["surface"]))
+        painter.fillRect(0, 0, self.width(), self._header_height, QColor(TOKENS["surface"]))
         painter.setPen(QColor(BORDER))
-        painter.drawLine(0, TOKENS["header_height"] - 1, self.width(), TOKENS["header_height"] - 1)
+        painter.drawLine(0, self._header_height - 1, self.width(), self._header_height - 1)
         painter.end()
         # Không gọi QTabWidget.paintEvent: Fusion vẽ thêm viền cục bộ tại corner.
 

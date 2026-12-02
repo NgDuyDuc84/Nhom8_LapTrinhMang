@@ -1,7 +1,7 @@
 """Vòng quét định kỳ: quét ARP, cập nhật CSDL, cảnh báo thiết bị lạ.
 
-Mỗi phần quét (mạng lớn tiếp tục sau 1 giây, hết vòng mới nghỉ theo chu kỳ):
-1. Quét ARP subnet của card đang dùng.
+Quét subnet theo từng phần, xen kẽ kiểm tra nhanh các IP đã biết mỗi 10 giây:
+1. Quét ARP phần subnet kế tiếp hoặc lô thiết bị đã biết của card đang dùng.
 2. Tra hãng ngoại tuyến và nhận diện vai trò; hẹn bổ sung tên/dịch vụ ở nền.
 3. Cập nhật CSDL, đánh dấu online; thiết bị vắng mặt ``OFFLINE_AFTER_MISSES``
    lần liên tiếp mới bị coi là offline.
@@ -25,9 +25,11 @@ from core.network_context import connection_key, network_id, network_scope
 from db.database import transaction
 import threading
 import time
+from time import monotonic
 from typing import Callable
 
-from config import OFFLINE_AFTER_MISSES, SCAN_INTERVAL_SEC, MIN_DEVICE_CAPACITY
+from config import (OFFLINE_AFTER_MISSES, SCAN_INTERVAL_SEC, MIN_DEVICE_CAPACITY,
+                    PRESENCE_INTERVAL_SEC, PRESENCE_HOSTS_PER_PASS)
 from core.arp_scanner import ScanEntry, ScanResult, scan_subnet
 from core.interfaces import NetInterface, get_active_interface, get_subnet_hosts
 from db import repository
@@ -72,6 +74,7 @@ class ScanLoop:
         on_refresh: Callable[[NetInterface | None, list[ScanEntry] | None, str | None], None] | None = None,
         on_identify: Callable[[NetInterface, list[ScanEntry], bool], None] | None = None,
         scoped: bool = False, generation_provider=None, commit_lock=None, session_provider=None, on_status=None,
+        presence_scanner: Callable | None = None,
     ) -> None:
         self._on_device = on_device or (lambda device, event: None)
         self._on_alert = on_alert or (lambda alert: None)
@@ -86,6 +89,11 @@ class ScanLoop:
         self._network_key: tuple | None = None
         self._scan_offset = 0
         self._scanner = scanner or (lambda chosen: scan_subnet(chosen, stop_event=self._stop_event, start_offset=self._scan_offset))
+        self._presence_scanner = presence_scanner
+        if scanner is None and presence_scanner is None:
+            self._presence_scanner = lambda chosen, targets: scan_subnet(
+                chosen, stop_event=self._stop_event, targets=targets)
+        self._presence_offset = 0
         self._scoped = scoped
         self._owns_session = scoped and session_provider is None
         self._owned_session = ""
@@ -95,6 +103,7 @@ class ScanLoop:
         self._session_provider = session_provider or (lambda: self._owned_session)
         self._on_status = on_status or (lambda status: None)
         self._misses: dict[str, int] = {}
+        self._missed_at: dict[str, float] = {}
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
         self._refresh_lock = threading.Lock()
@@ -109,7 +118,9 @@ class ScanLoop:
             return
         self._network_key = None
         self._scan_offset = 0
+        self._presence_offset = 0
         self._misses.clear()
+        self._missed_at.clear()
         self._stop_event.clear()
         self._thread = threading.Thread(target=self._run, name="netguard-scan", daemon=True)
         self._thread.start()
@@ -143,6 +154,7 @@ class ScanLoop:
 
     def _run(self) -> None:
         """Thân luồng: quét lặp lại, lỗi thì ghi log và thử lại chu kỳ sau."""
+        next_discovery = next_presence = 0.0
         while not self._stop_event.is_set():
             with self._refresh_lock:
                 refresh = self._refresh_requested
@@ -151,12 +163,19 @@ class ScanLoop:
             if self._stop_event.is_set():
                 break
             started = time.perf_counter()
+            presence = (not refresh and self._presence_scanner is not None
+                        and started >= next_presence)
             entries = None
             try:
-                entries = self.scan_once(reselect=refresh)
+                entries = self.scan_once(reselect=refresh, presence_only=presence)
+                if self._stop_event.is_set():
+                    break
                 self.last_error = None
                 self._safe(self._on_status, {"service": "scan", "running": True, "error": ""})
             except Exception as exc:  # mọi lỗi mạng/CSDL đều không được làm chết vòng lặp
+                if self._stop_event.is_set():
+                    self.last_error = None
+                    break  # Dừng/chuyển chế độ là hủy có chủ đích, không phải lỗi mạng.
                 self.last_error = str(exc)
                 logging.getLogger(__name__).exception("Lượt quét thất bại")
                 self._safe(self._on_status, {"service": "scan", "running": False, "error": str(exc)})
@@ -166,15 +185,22 @@ class ScanLoop:
                     self._on_refresh(self._iface, entries, self.last_error)
                 except Exception as exc:
                     _log(f"[kết quả làm mới quét mạng] {exc}")
-            waited = time.perf_counter() - started
-            remaining = self._interval - waited
-            if isinstance(entries, ScanResult) and entries.next_offset:
-                remaining = 1.0  # Tiếp tục phủ subnet lớn; nghỉ đủ chu kỳ sau phần cuối.
+            finished = time.perf_counter()
+            if presence:
+                next_presence = max(finished, started + PRESENCE_INTERVAL_SEC)
+            else:
+                next_discovery = started + self._interval
+                if isinstance(entries, ScanResult) and entries.next_offset:
+                    next_discovery = finished + 1.0
+            deadline = next_discovery
+            if self._presence_scanner is not None:
+                deadline = min(deadline, next_presence)
+            remaining = deadline - finished
             if remaining > 0:
                 self._wake_event.wait(remaining)
 
     # ------------------------------------------------------------------ một lần quét
-    def scan_once(self, *, reselect: bool = False) -> list[ScanEntry]:
+    def scan_once(self, *, reselect: bool = False, presence_only: bool = False) -> list[ScanEntry]:
         """Quét một lần và cập nhật CSDL; trả về các ``ScanEntry`` vừa thấy."""
         if reselect:
             self._preferred_iface = None
@@ -187,7 +213,22 @@ class ScanLoop:
             self._preferred_iface = iface
         self._update_interface(iface, force=reselect)
         generation = self._generation()
-        entries = self._scanner(iface)
+        context = network_scope(network_id(iface)) if self._scoped else nullcontext()
+        if presence_only:
+            # Cùng worker với discovery, cùng kiểm tra phiên trước khi commit.
+            # Đọc cả thiết bị offline để phát hiện kết nối lại tại IP đã biết.
+            with context, self._commit_lock:
+                hosts = get_subnet_hosts(iface)
+                targets = sorted({d.ip for d in repository.list_devices()
+                                  if d.ip in hosts and d.ip != iface.ip},
+                                 key=ipaddress.IPv4Address)
+                offset = self._presence_offset % max(1, len(targets))
+                batch = targets[offset:offset + PRESENCE_HOSTS_PER_PASS]
+            entries = self._presence_scanner(iface, batch)
+            if not isinstance(entries, ScanResult) or entries.discovery:
+                raise RuntimeError("Kiểm tra hiện diện phải trả về đúng phạm vi IP đã quét.")
+        else:
+            entries = self._scanner(iface)
         if self._stop_event.is_set():
             raise RuntimeError("Đã hủy lượt quét trước khi ghi dữ liệu.")
         # Đọc lại card sau I/O. Không nhận dữ liệu cũ sau DHCP/đổi mạng.
@@ -199,7 +240,9 @@ class ScanLoop:
             if generation != self._generation() or self._stop_event.is_set():
                 raise RuntimeError("Phiên kết nối đã thay đổi; bỏ kết quả quét cũ.")
             result = self._save_scan(iface, entries, reselect)
-            if isinstance(result, ScanResult):
+            if presence_only:
+                self._presence_offset = (offset + len(batch)) % max(1, len(targets))
+            elif isinstance(result, ScanResult):
                 self._scan_offset = result.next_offset
             return result
 
@@ -213,6 +256,8 @@ class ScanLoop:
         capacity = max(MIN_DEVICE_CAPACITY, network.num_addresses * 4)
         probe_range = entries.targets if isinstance(entries, ScanResult) else get_subnet_hosts(iface)
         misses_before = dict(self._misses)
+        missed_at_before = dict(self._missed_at)
+        checked_at = monotonic()
         try:
             with transaction() as connection:
                 known_count = connection.execute("SELECT count(*) FROM Devices").fetchone()[0]
@@ -245,6 +290,7 @@ class ScanLoop:
                     repository.save_identity(device)
                     repository.set_online(mac, True, ts=moment)
                     self._misses[mac] = 0
+                    self._missed_at.pop(mac, None)
                     seen.add(mac)
                     stored = repository.get_device(mac)
                     if is_new or was_offline:
@@ -261,20 +307,28 @@ class ScanLoop:
                         continue
                     if device.ip not in probe_range:
                         continue  # Không suy ra vắng mặt cho địa chỉ không được quét.
+                    # Discovery có thể kiểm tra trùng IP ngay sau lượt nhanh.
+                    # Chỉ tính một lần vắng mặt trong mỗi khoảng 10 giây.
+                    if (self._presence_scanner is not None and device.mac in self._missed_at
+                            and checked_at - self._missed_at[device.mac] < PRESENCE_INTERVAL_SEC):
+                        continue
                     misses = self._misses.get(device.mac, 0) + 1
                     self._misses[device.mac] = misses
+                    self._missed_at[device.mac] = checked_at
                     if misses >= OFFLINE_AFTER_MISSES and device.online:
                         repository.set_online(device.mac, False, ts=moment)
                         events.append((repository.get_device(device.mac), "offline"))
         except Exception:
             self._misses = misses_before
+            self._missed_at = missed_at_before
             raise
         for device, event in events:
             self._safe(self._on_device, device, event)
         for alert in alerts:
             self._safe(self._on_alert, alert)
         self._safe(self._on_scan, entries)
-        self._safe(self._on_identify, iface, entries, reselect)
+        if not isinstance(entries, ScanResult) or entries.discovery:
+            self._safe(self._on_identify, iface, entries, reselect)
         return entries
 
     @staticmethod
@@ -300,6 +354,8 @@ class ScanLoop:
                         self._owned_session = repository.start_session(asdict(iface))
             if key != self._network_key:
                 self._misses.clear()
+                self._missed_at.clear()
                 self._scan_offset = 0
+                self._presence_offset = 0
             self._on_interface(iface)
             self._network_key = key

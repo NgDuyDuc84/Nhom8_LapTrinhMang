@@ -171,6 +171,40 @@ def test_simulated_alert_groups_use_the_same_membership_and_counts(notification_
     backend.exit_simulation()
 
 
+def test_demo_stranger_popup_is_immediate_and_presence_events_stay_silent(notification_ui):
+    _, backend, ui, _, clock = notification_ui
+    assert clock[0] == 0  # Still within the normal startup quiet period.
+    assert ui.simulation_device_count.value() == 25
+    backend.enter_simulation()
+    assert len(backend.list_devices()) == 25
+    backend.run_simulation_scenario("stranger")
+    assert len(ui.notifications.cards) == 1
+    assert not ui.notifications.pending
+    text = " ".join(label.text() for label in ui.notifications.cards[0].findChildren(QLabel))
+    assert "Thiết bị lạ mô phỏng" in text and "192.168.51.101" in text
+    backend.run_simulation_scenario("device_offline")
+    backend.run_simulation_scenario("device_return")
+    assert len(ui.notifications.cards) == 1
+    assert any(a.kind == "device_offline" for a in backend.get_alerts())
+    assert any(a.kind == "device_online" for a in backend.get_alerts())
+    ui.alert_list.setCurrentRow(next(i for i in range(ui.alert_list.count())
+                                    if "chưa tin cậy" in ui.alert_list.item(i).text()))
+    ui.acknowledge_selected_alert()
+    assert not ui.notifications.cards
+    backend.exit_simulation()
+    assert not ui.notifications.pending
+
+
+def test_demo_respects_disabled_desktop_notifications(notification_ui):
+    _, backend, ui, _, _ = notification_ui
+    ui.notification_values["notifications_enabled"] = False
+    backend.enter_simulation()
+    backend.run_simulation_scenario("stranger")
+    assert not ui.notifications.cards and not ui.notifications.pending
+    assert any(a.kind == "stranger" for a in backend.get_alerts())
+    backend.exit_simulation()
+
+
 def test_40_device_scan_creates_one_popup_with_a_working_group_callback(notification_ui, monkeypatch):
     from core.arp_scanner import ScanEntry
     from services import baseline

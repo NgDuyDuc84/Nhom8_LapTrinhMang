@@ -164,8 +164,8 @@ def test_measurement_error_updates_ui_and_persisted_diagnosis_immediately(scenar
         ui.refresh_diagnosis()
         assert ui.verdict_label.text() == "Chưa đủ dữ liệu"
         assert backend.get_latest_diagnosis().verdict == "unknown"
-        assert ui.measurement_table.item(2, 2).text() == "—"
-        assert "lỗi đo" in ui.measurement_table.item(2, 4).text()
+        assert ui.measurement_cards['external'].rtt_label.text() == "—"
+        assert "lỗi đo" in ui.measurement_cards['external'].detail_label.text()
         diagnoses = repository.get_diagnoses(now()-timedelta(minutes=5), now())
         assert diagnoses[-1].verdict == "unknown"
     finally:

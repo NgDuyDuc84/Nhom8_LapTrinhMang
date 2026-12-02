@@ -12,6 +12,9 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
+`requirements.txt` là danh sách thư viện duy nhất, chia thành ba mục: chạy ứng dụng,
+kiểm thử/kiểm tra mã và đóng gói EXE. Lệnh trên cài đầy đủ cả ba nhóm.
+
 - Mở **Mo_NetGuard.cmd** và chọn **Yes** khi Windows hỏi quyền để bắt đầu giám sát.
 - Mở **Mo_LichSu.cmd** để xem lịch sử, sao lưu và xuất báo cáo mà không bật dịch vụ giám sát.
 - Đóng cửa sổ bằng **X** hoặc **Alt+F4** để thoát và dừng các dịch vụ.
@@ -45,7 +48,7 @@ Hai bản dùng cùng giao diện, nhưng lưu dữ liệu cạnh EXE tương �
 Chạy tại thư mục dự án sau khi đã tạo `.venv`:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
 ```
 
@@ -81,17 +84,33 @@ Administrator. Các lệnh CLI tiếp tục chạy từ mã nguồn như hướn
 Muốn mang lịch sử cũ theo, thoát ứng dụng rồi sao chép thêm `data/` vào cạnh EXE.
 Xem `output/HUONG_DAN.txt` để sử dụng bản đóng gói.
 
+## Các thư mục chính
+
+- `core/`, `services/`, `db/`, `extras/`, `ui/`: mã nguồn ứng dụng.
+- `assets/`: biểu tượng, font và giấy phép font; `data/`: dữ liệu nhận diện và lịch sử mạng.
+- `tests/`: bộ kiểm thử; `.github/workflows/`: kiểm tra tự động.
+- `installer/`, `packaging/`, các file `.spec`, `build_exe.ps1`: đóng gói và cài đặt.
+- `output/`: EXE, hướng dẫn sử dụng và dữ liệu của bản đóng gói.
+- `docs/bao-cao/`: các báo cáo DOCX và slide PPTX đã hoàn thành.
+- `tmp/`, `screenshots/`, các thư mục cache: được tạo lại khi build hoặc chụp ảnh kiểm thử.
+
 ## Chức năng hiện có
 
 ### Mô phỏng và kiểm tra nhanh
 
-- Mở biểu tượng **Cài đặt → CHẾ ĐỘ MÔ PHỎNG…**. Thanh vàng và nút **Thoát** xuất hiện trên cùng.
-- Chọn **10–300 thiết bị** rồi bấm **Tạo lại**, hoặc chọn kịch bản và bấm **Chạy kịch bản**. Mỗi kịch bản bắt đầu từ dữ liệu nền mới để chạy lại độc lập: mạng ổn, thiết bị lạ, router đổi MAC, mạng chậm, DNS chậm, DNS lỗi và Web/HTTPS lỗi.
+- Thanh mô phỏng có hai ô **Nhóm → Kịch bản**: Trạng thái chuẩn, Thiết bị ra/vào mạng, Bất thường IP/MAC, Kết nối và đường truyền, DNS và truy cập Web. Đổi lựa chọn chưa chạy mô phỏng; bấm **Chạy** để áp dụng.
+- Nhóm **Thiết bị ra/vào mạng** gồm **Thiết bị lạ truy cập mạng**, **Thiết bị rời mạng**, **Thiết bị kết nối lại**. Tab **Cảnh báo** lưu thông báo thiết bị lạ và từng lần chuyển Online/Offline đã xác nhận, có tên, IP, MAC và thời điểm. Sự kiện ra/vào mạng có mức **Thông tin**, không lặp lại khi trạng thái không đổi. Trong mô phỏng, chỉ cảnh báo thiết bị lạ bật popup Desktop (theo công tắc thông báo/âm báo trong Cài đặt), bỏ qua thời gian chờ khởi động 30 giây nhưng vẫn giới hạn 5 thông báo/phút. Rời mạng/kết nối lại chỉ hiện trong ứng dụng.
+- Mở biểu tượng **Cài đặt → CHẾ ĐỘ MÔ PHỎNG…**. Thanh **Mô phỏng mạng** xuất hiện ngay dưới hàng tab và đi theo tab đang mở; bấm **Thoát mô phỏng** để trở lại dữ liệu trước đó.
+- Mặc định **25 thiết bị**, gồm router; có thể chọn **10–300 thiết bị** rồi bấm **Tạo lại** để bắt đầu phiên mới. Thay số thiết bị rồi bấm **Chạy** cũng tạo lại phiên; lịch sử cũ của phiên mô phỏng sẽ bị xóa.
+- Mô phỏng tự quét/đo mỗi giây; **Tạm dừng / Tiếp tục** điều khiển lấy mẫu tự động. Khi tạm dừng vẫn có thể chạy từng kịch bản bằng tay. Biểu đồ mô phỏng hiển thị 2 phút gần nhất; chế độ mạng thật vẫn hiển thị 30 phút.
+- Chọn kịch bản rồi bấm **Chạy kịch bản**: mạng ổn, thiết bị lạ, router đổi MAC, mạng chậm, DNS chậm, DNS lỗi, Web/HTTPS lỗi, mất router, thiết bị rời mạng, thiết bị kết nối lại, mất gói từng đợt hoặc trùng IP. Mỗi lần chuyển kịch bản gỡ tác động của kịch bản trước nhưng **giữ thiết bị đã biết, lịch sử đo, cảnh báo và nhật ký trong cùng phiên**.
+- **Khôi phục mạng** đưa đầu vào về mạng ổn và các thiết bị ban đầu trở lại Online; thiết bị phát sinh trong kịch bản vẫn có trong lịch sử và được đánh dấu Offline sau các lượt quét xác nhận. Có thể demo chuỗi ổn định → sự cố → phục hồi trên cùng biểu đồ. Chỉ **Tạo lại** hoặc **Thoát mô phỏng** mới bỏ dữ liệu phiên tạm.
 - Thiết bị giả đi qua `ScanLoop`, đổi MAC đi qua `ArpAnomalyDetector`, mẫu ping đi qua `PingMonitor` và bộ chẩn đoán hiện có. Mô phỏng chỉ thay đầu vào đo, không dựng sẵn cảnh báo.
-- Phiên demo dùng SQLite trong thư mục tạm riêng. Sửa tên, ghi chú, loại, tin cậy, baseline, cảnh báo và traceroute chỉ tác động kho tạm. Traceroute demo không gửi gói; Wi-Fi thật và khôi phục/chọn hồ sơ thật không chạy trong mô phỏng. **Thoát** bỏ kho tạm, trả lại hồ sơ và tiếp tục giám sát trước đó; chế độ xem lịch sử vẫn là chế độ xem lịch sử.
+- Phiên demo dùng SQLite trong thư mục tạm riêng. Sửa tên, ghi chú, loại, tin cậy, baseline, cảnh báo và traceroute chỉ tác động kho tạm. Traceroute demo không gửi gói; Wi-Fi thật và khôi phục/chọn hồ sơ thật không chạy trong mô phỏng. **Thoát mô phỏng** bỏ kho tạm, trả lại hồ sơ và tiếp tục giám sát trước đó; chế độ xem lịch sử vẫn là chế độ xem lịch sử.
 - Trong tab **Chẩn đoán**, **Kiểm tra nhanh** dùng được cả ở mạng thật và mô phỏng. Bốn bước Router → Internet → DNS → Web/HTTPS trả kết quả riêng, chạy nền và cập nhật dần. Ô thời hạn đặt số mili giây cho mỗi bước; mặc định 800 ms, toàn lượt tối đa 3.500 ms (cộng chi phí lập lịch giao diện).
 - DNS truy vấn máy chủ IPv4 của card đang giám sát; HTTPS kiểm tra kết nối TCP, chứng chỉ TLS/tên máy chủ và phản hồi HTTP của `www.example.com`. Kết quả xanh khi tốt, đỏ khi lỗi/chậm, xám khi chưa đủ điều kiện. DNS từ 500 ms được báo chậm; DNS không phân giải được khiến bước HTTPS chưa thể kiểm tra, không kết luận nhầm Web lỗi.
 - Các kết luận phân biệt mạng ổn, DNS chậm, DNS lỗi và không truy cập được Web. ICMP bị chặn vẫn có thể có HTTPS hoạt động; ứng dụng nêu rõ trường hợp này.
+- Tab **Báo cáo** có tổng kết mô phỏng: sự kiện theo thời gian, kết quả quan sát, cảnh báo mới, số mẫu ping và số lần phục hồi. **Theo phiên mô phỏng** tự chọn từ đầu phiên tới hiện tại; bỏ chọn hoặc sửa thời gian để xem khoảng riêng. PDF gồm tổng kết và bằng chứng cảnh báo trong khoảng đã chọn. Hãy xuất PDF trước khi thoát mô phỏng nếu muốn giữ kết quả.
 
 Kiểm tra tự động các tiêu chí này (không truy cập mạng ngoài):
 
@@ -101,8 +120,9 @@ Kiểm tra tự động các tiêu chí này (không truy cập mạng ngoài):
 
 ### Giám sát mạng
 
-- **Quét LAN bằng ARP Windows:** chủ động phân giải lại IP/MAC, theo dõi Online/Offline và quét subnet lớn theo từng phần 128 host có tiến độ. Không dùng cache ARP cũ để xác nhận Online.
+- **Quét LAN bằng ARP Windows:** chủ động phân giải lại IP/MAC, theo dõi Online/Offline và quét subnet lớn theo từng phần 32 host có tiến độ. Chu kỳ mặc định 10 giây; xen kẽ kiểm tra thiết bị đã biết mỗi 10 giây tính từ đầu lượt (tối đa 32 IP/lượt, luân phiên nếu nhiều hơn), gồm cả thiết bị Offline để phát hiện kết nối lại. Ba lần kiểm tra không có phản hồi, cách nhau ít nhất 10 giây, mới chuyển Offline (khoảng 30 giây); có phản hồi thì chuyển Online và tự cập nhật giao diện. Thời gian thực tế còn phụ thuộc thời hạn ARP của Windows và lượt quét đang chạy. Không dùng cache ARP cũ để xác nhận Online.
 - **Nhận diện thiết bị:** tra hãng ngoại tuyến, gợi ý tên/loại từ thông tin LAN; cho sửa tên, ghi chú và loại thiết bị.
+- **Danh sách thiết bị:** hiển thị tối đa 6 thiết bị mỗi trang, có số trang và nút **Trang trước / Trang sau**. Tìm kiếm và lọc trên toàn bộ danh sách, thống kê vẫn tính toàn bộ mạng.
 - **Thiết bị tin cậy:** lưu danh sách đã xác nhận và cảnh báo thiết bị chưa tin cậy sau khi hoàn tất thiết lập.
 - **Giám sát IP/MAC định kỳ:** chủ động kiểm tra MAC gateway và đọc thay đổi bảng ARP Windows; hỗ trợ cảnh báo thay đổi MAC router và xác nhận mốc MAC. Không bắt gói ARP thụ động; có thể bỏ sót thay đổi giữa các lần kiểm tra. Cache ARP chỉ dùng để quan sát IP/MAC, không xác nhận thiết bị đang Online.
 - **Đo và chẩn đoán kết nối:** RTT, mất gói, biểu đồ và nhận định suy giảm tại router, hop sau gateway hoặc đích ngoài. Lỗi đo/thiếu dữ liệu được phân biệt với mất gói.

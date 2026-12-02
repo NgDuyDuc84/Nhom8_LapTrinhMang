@@ -218,7 +218,8 @@ def test_report_preview_reads_selected_range_and_quick_dates(layout_ui):
     ui.report_preview.set_data(data)
     assert ui.report_preview.summary.item(0, 1).text() == "4.3"
     assert ui.report_preview.summary.item(0, 2).text() == "50.0%"
-    assert "Ổn định" in ui.report_preview.diagnosis.text()
+    assert ui.report_preview.status_chip.text() == "Ổn định"
+    assert ui.report_preview.diagnosis.text() == "Mạng ổn định"
     assert ui.report_preview.route.item(0, 2).text() == "4.3"
     ui._set_report_days(31)
     assert ui.start_time.dateTime().secsTo(ui.end_time.dateTime()) == 31 * 24 * 3600
@@ -236,16 +237,19 @@ def test_shared_margins_left_headers_and_small_window_capacity(layout_ui):
         app.processEvents()
         page = ui.tabs.widget(index)
         margins = page.layout().contentsMargins()
-        assert (margins.left(), margins.right(), margins.top()) == (24, 24, 16)
+        expected_margins = {2: (12, 12, 8), 3: (16, 16, 12)}.get(index, (24, 24, 16))
+        assert (margins.left(), margins.right(), margins.top()) == expected_margins
         assert ui.size().width() == 1000 and ui.size().height() == 640
         assert ui.settings_button.mapTo(ui, QPoint(0, 0)).y() < 64
         for table in page.findChildren(QTableWidget):
             assert table.horizontalHeader().defaultAlignment() & Qt.AlignLeft
         if index == 0:
-            assert ui.device_table.viewport().height() >= 5 * ui.device_table.rowHeight(0)
+            # Cho phép phần viền 1 px của Qt khác nhau khi nạp font Windows.
+            table = ui.device_table
+            assert table.viewport().height() + 2 * table.frameWidth() >= 5 * table.rowHeight(0)
             assert ui.device_footer.geometry().bottom() <= page.height()
         if index == 2:
-            assert ui.diagnosis_plot.height() >= 240
+            assert ui.diagnosis_plot.height() >= 170
             assert ui.diagnosis_plot.mapTo(page, QPoint(0, ui.diagnosis_plot.height())).y() <= page.height()
 
 

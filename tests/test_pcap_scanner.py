@@ -106,6 +106,20 @@ def test_async_capture_open_failure_is_not_a_successful_self_only_scan(capture, 
     assert not capture.instances[-1].thread.is_alive()
 
 
+def test_targeted_capture_probes_and_accepts_only_requested_hosts(capture, iface):
+    capture.packets = [
+        scapy.ARP(op=2, psrc="192.168.1.20", hwsrc="00:11:22:33:44:66"),
+        scapy.ARP(op=2, psrc=iface.gateway, hwsrc="aa:bb:cc:dd:ee:ff"),
+    ]
+    result = scanner.scan_subnet(iface, timeout=0, rounds=1,
+                                 targets=["192.168.1.20", "192.168.2.20"])
+    assert result.targets == {"192.168.1.20"}
+    assert not result.discovery and result.progress == {}
+    assert {entry.ip for entry in result} == {iface.ip, "192.168.1.20"}
+    packets = capture.send.call_args.args[0]
+    assert [packet[scapy.ARP].pdst for packet in packets] == ["192.168.1.20"]
+
+
 def test_waits_for_ready_callback_before_sending(monkeypatch, capture, iface):
     capture.open_gate.clear()
     monkeypatch.setattr(scanner.time, "sleep", Mock(side_effect=AssertionError("Không ngủ cố định")))

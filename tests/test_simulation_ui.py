@@ -61,8 +61,12 @@ def test_banner_count_control_and_stranger_button_work(window):
     assert ui.simulation_banner.isVisible()
     assert len(backend.list_devices()) == 10
     assert all(backend.get_device_status(d) == "Online" for d in backend.list_devices())
+    assert ui._stat_values["online"].text() == "10"
+    assert ui._stat_values["pending"].text() == "0"
+    assert ui.scan_progress_label.isHidden()
+    assert ui.setup_banner.isHidden()
     ui.simulation_device_count.setValue(100)
-    ui.simulation_scenario.setCurrentIndex(ui.simulation_scenario.findData("stranger"))
+    ui.select_simulation_scenario("stranger")
     ui.run_simulation_scenario()
     wait_for_ui(ui)
     assert len(backend.list_devices()) == 101
@@ -73,29 +77,45 @@ def test_banner_count_control_and_stranger_button_work(window):
     assert backend.get_alert_context()["mode"] == "history"
 
 
-def test_dns_web_rows_survive_refresh_and_unknown_is_gray(window):
+def test_live_service_errors_are_separate_from_simulation_status(window):
+    _, _, ui = window
+    error = {"service": "arp", "running": False, "error": "Live ARP unavailable"}
+    ui.on_service_status(error)
+    assert ui.service_status_label.property("tone") == "danger"
+    enter(ui)
+    assert ui.service_status_label.text() == "Giám sát: mô phỏng"
+    assert ui.service_status_label.property("tone") == "offline"
+    ui.statusBar().clearMessage()
+    ui.on_service_status(error)
+    assert not ui.statusBar().currentMessage()
+    assert "Live ARP unavailable" not in ui.service_status_label.toolTip()
+    ui.exit_simulation_mode()
+    wait_for_ui(ui)
+    assert ui.service_status_label.property("tone") == "danger"
+    assert "Live ARP unavailable" in ui.service_status_label.toolTip()
+
+
+def test_dns_web_cards_survive_refresh_and_unknown_is_gray(window):
     _, backend, ui = window
     enter(ui)
     ui.show_quick_check_result([QuickCheckStep("DNS", "unknown", "Unavailable")])
     ui.refresh_diagnosis()
-    assert ui.measurement_table.rowCount() == 5
-    assert [ui.measurement_table.item(i, 0).text() for i in (3, 4)] == ["DNS", "Web/HTTPS"]
-    assert ui.measurement_table.item(3, 4).foreground().color().name() == BADGES["offline"][1].lower()
+    assert len(ui.measurement_cards) == 5
+    assert [ui.measurement_cards[key].title_label.text() for key in ('dns', 'web')] == ["DNS", "Web/HTTPS"]
+    assert ui.measurement_cards['dns'].property('tone') == 'offline'
     ui.show_quick_check_result(backend.run_quick_check())
     ui.refresh_diagnosis()
-    assert ui.measurement_table.item(3, 4).foreground().color().name() == BADGES["success"][1].lower()
-    assert ui.measurement_table.item(4, 4).foreground().color().name() == BADGES["success"][1].lower()
+    assert ui.measurement_cards['dns'].property('tone') == 'success'
+    assert ui.measurement_cards['web'].property('tone') == 'success'
 
 
 @pytest.mark.parametrize("status,tone", [("ok", "success"), ("error", "danger"), ("unknown", "offline")])
-def test_status_colors_are_painted_by_the_table_delegate(window, status, tone):
+def test_status_colors_are_painted_in_cards(window, status, tone):
     app, _, ui = window
     ui.tabs.setCurrentIndex(2)
     ui.show_quick_check_result([QuickCheckStep("DNS", status, "DNS status")])
     app.processEvents()
-    item = ui.measurement_table.item(3, 4)
-    rect = ui.measurement_table.visualItemRect(item)
-    rendered = ui.measurement_table.viewport().grab(rect).toImage()
+    rendered = ui.measurement_cards['dns'].status_label.grab().toImage()
     expected = BADGES[tone][1].lower()
     assert any(rendered.pixelColor(x, y).name() == expected
                for x in range(rendered.width()) for y in range(rendered.height()))
@@ -128,7 +148,7 @@ def test_quick_worker_progress_uses_gui_thread_and_does_not_block(window, monkey
     assert threads and set(threads) == {gui_thread}
     assert 1 in intermediate and 4 in intermediate
     assert ui.quick_check_button.isEnabled()
-    assert ui.measurement_table.item(3, 0).text() == "DNS"
+    assert ui.measurement_cards['dns'].title_label.text() == "DNS"
 
 
 def test_exit_cancels_pending_quick_check_and_discards_late_progress(window, monkeypatch):
@@ -149,7 +169,7 @@ def test_exit_cancels_pending_quick_check_and_discards_late_progress(window, mon
     assert backend.get_alert_context()["mode"] == "history"
     ui._on_network_task_progress({"request": request, "context": old_context,
                                   "step": QuickCheckStep("DNS", "error", "STALE")})
-    assert "STALE" not in ui.measurement_table.item(3, 4).text()
+    assert "STALE" not in ui.measurement_cards['dns'].detail_label.text()
 
 
 def test_live_quick_check_is_available_without_simulation(window):
@@ -166,7 +186,7 @@ def test_live_quick_check_is_available_without_simulation(window):
 def test_scenario_verdicts_are_distinct_on_screen(window, scenario, label):
     _, _, ui = window
     enter(ui)
-    ui.simulation_scenario.setCurrentIndex(ui.simulation_scenario.findData(scenario))
+    ui.select_simulation_scenario(scenario)
     ui.run_simulation_scenario()
     wait_for_ui(ui)
     assert ui.verdict_label.text() == label
